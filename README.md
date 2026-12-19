@@ -17,6 +17,20 @@ Search files and folders on Windows by name, Chinese pinyin or initials. Combine
 5. **Ctrl + Enter** selects the item in Explorer. **Ctrl + Shift + C** copies its full path. **Alt + Enter** shows properties. Right-click or press **Shift + F10** to access these commands and Copy Name. **Page Up / Down** moves within the current page. **Esc** dismisses the menu, clears filters or closes the search window.
 6. If an item moves or changes, select it again or refresh. QuickFind rechecks the current scope, query and item identity before dispatch. Only open programs and shortcuts you trust.
 
+## Combine search terms
+
+| Search | Meaning |
+|---|---|
+| `Meeting Notes` | Both terms, in either order |
+| `"Meeting Notes" !draft` | Exact phrase, excluding names containing `draft` |
+| `type:document ext:pdf;docx` | Documents with either extension |
+| `folder: Work` or `file: Report` | Only folders or only files |
+| `path:"D:\Team Files" report !ext:zip` | Inside one indexed folder tree, excluding ZIP files |
+| `D:\Work\ 项目 ext:pdf` | PDF names containing 项目 under the indexed Work folder |
+| `xmjh ext:pdf !旧版` | In Initials mode, find 项目计划 PDFs and exclude 旧版 |
+
+Names and extensions are case-insensitive. The visible filters still apply. Type values include `file`, `folder`, `document`, `image`, `video`, `audio`, `archive`, `code`, `app` and `other`. Use double quotes for spaces or a literal leading exclamation mark. In Pinyin or Initials mode at least one positive name term must match a spelling. The others may match a spelling or the filename, in any order. For example, `pdf xmjh !旧版` and `xmjh pdf !旧版` yield the same set in Initials mode. Exclusions check both spellings and names. One folder condition narrows indexed parent paths by whole components. A pasted full path can also match an exact item. Nothing here adds a folder or scans a drive. Press Esc in the search or extension field to clear filters. Empty results and invalid queries disable result actions. Limit each query to 32 terms.
+
 ## Settings
 
 Choose **Settings…** in the lower left or press **Ctrl + ,**. The language initially follows Windows. Search, filters, scope, pause and index removal stay in the main window.
@@ -30,7 +44,7 @@ Choose **Settings…** in the lower left or press **Ctrl + ,**. The language ini
 
 ## Coverage
 
-- Search matches names. Paths provide context. File types come from extensions. QuickFind does not read file contents. It skips hidden, system, offline, inaccessible and reparse entries, network paths and unsupported names. The skipped count can represent an entire subtree.
+- Search matches names within the selected scope. Path filters use indexed parent folders. File types come from extensions. QuickFind does not read file contents. It skips hidden, system, offline, inaccessible and reparse entries, network paths and unsupported names. The skipped count can represent an entire subtree.
 - Initial scan limits include 4 million entries, 160 MiB of name data, 750,000 directory paths, 96 MiB of directory text and a depth limit. These are safeguards, not memory or speed guarantees. Choose a smaller scope if coverage is limited. Some alternate pronunciations may be omitted.
 - The Windows test fixture covers live changes and snapshot recovery. Full-drive coverage, real login, physical shortcut activation, IME handoff, Explorer selection and like-for-like performance against Everything still need verification. Keep your existing search tool until it meets your needs. Screenshots use synthetic data.
 
@@ -46,3 +60,5 @@ cargo build --locked --release --bin QuickFind
 ```
 
 Run `target/release/QuickFind.exe` beside its loader DLL if emitted. Windows CI packages each main build. Only matching stable version tags publish releases. Regenerate the screenshots with `node tests/screenshots.cjs <chrome-path>`. The optional `tests/window.js` harness needs an isolated WebView with a synthetic 1,000-file fixture and test-only mutation, action log and completion commands. Record shell dispatches in the fixture instead of launching external apps. It is excluded from the application. See [third-party notices](THIRD-PARTY.txt).
+
+Optional offline UI tests use Playwright and Chromium. Run `node tests/search.cjs` with `QUICKFIND_PLAYWRIGHT` and `QUICKFIND_CHROMIUM` set to local paths when needed. It replaces Tauri and clipboard operations with in-memory fixtures.

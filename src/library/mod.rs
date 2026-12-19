@@ -14,6 +14,7 @@ pub mod actions;
 #[cfg(windows)]
 pub mod events;
 pub mod storage;
+mod syntax;
 // A single volume may contain millions of names. Report partial coverage at these limits.
 const LIMIT: usize = 4_000_000;
 const NAME_BYTES: usize = 160 * 1024 * 1024;
@@ -324,37 +325,37 @@ impl Library {
         start: usize,
         mut stale: impl FnMut() -> bool,
     ) -> R<Page> {
-        let (ext, kind) = filter;
-        if text.len() > 1024 || ext.len() > 128 {
-            return Err("term");
-        }
+        let parsed = syntax::Plan::parse(&text, mode, filter)?;
+        let mut cached = parsed.path_cache(self.parents.paths.len());
         let mut page = Page {
             rows: Vec::new(),
             folders: Vec::new(),
             total: 0,
         };
         for (index, folder) in [(&self.files, false), (&self.folders, true)] {
-            if (!folder && kind == Kind::Folder)
-                || (folder && (!matches!(kind, Kind::Folder | Kind::All) || !ext.is_empty()))
-            {
+            let Some(q) = parsed.query(folder) else {
                 continue;
-            }
-            let q = Query {
-                text: text.clone(),
-                mode: if text.is_empty() { Mode::Literal } else { mode },
-                kind: if folder { Kind::Folder } else { kind },
-                extension: ext.clone(),
-                folder: String::new(),
+            };
+            let mut accept = |key: &str, leaf: &str, aliases: &str| {
+                parsed.accepts(&self.parents, &mut cached, key, leaf, aliases, folder)
             };
             let remaining = PAGE.saturating_sub(page.rows.len());
             let result = self
                 .ranker
-                .page(
+                .page_filtered(
                     index,
                     &q,
                     start.saturating_sub(page.total),
                     remaining.max(1),
                     &mut stale,
+                    if parsed.needs_filter() {
+                        Some(quickfind_search::HitFilter {
+                            accept: &mut accept,
+                            require_alias: parsed.require_alias,
+                        })
+                    } else {
+                        None
+                    },
                 )
                 .map_err(|_| "term")?
                 .ok_or("stale")?;

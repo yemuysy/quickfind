@@ -18,7 +18,18 @@ impl Ranker {
         q: &Query,
         start: usize,
         size: usize,
+        stale: impl FnMut() -> bool,
+    ) -> Result<Option<Page<'a>>, String> {
+        self.page_filtered(index, q, start, size, stale, None)
+    }
+    pub fn page_filtered<'a>(
+        &self,
+        index: &'a Index,
+        q: &Query,
+        start: usize,
+        size: usize,
         mut stale: impl FnMut() -> bool,
+        accept: Option<quickfind_search::HitFilter<'_>>,
     ) -> Result<Option<Page<'a>>, String> {
         if !(1..=256).contains(&size) {
             return Err("每页应为 1 到 256 项 / Page size must be 1 to 256".into());
@@ -27,7 +38,7 @@ impl Ranker {
             return Ok(None);
         }
         let Some((total, mut candidates)) =
-            index.candidates(q, start.saturating_add(size), &mut stale)?
+            index.candidates_filtered(q, start.saturating_add(size), &mut stale, accept)?
         else {
             return Ok(None);
         };
@@ -37,7 +48,7 @@ impl Ranker {
         let start = start.min(total);
         let end = start.saturating_add(size).min(total);
         let mut paths = Vec::with_capacity(end - start);
-        if q.mode == Mode::Literal || start == end {
+        if q.text.is_empty() || q.mode == Mode::Literal || start == end {
             paths.extend_from_slice(&candidates[start..end]);
             return Ok(Some(Page {
                 preferred_on_page: paths.len(),

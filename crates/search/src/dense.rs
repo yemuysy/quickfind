@@ -32,13 +32,23 @@ impl Index {
         &self,
         q: &Query,
         end: usize,
+        stale: impl FnMut() -> bool,
+    ) -> Result<Candidates<'_>, String> {
+        self.candidates_filtered(q, end, stale, None)
+    }
+    /// Apply the extra predicate before counting, ordering or limiting a page.
+    pub fn candidates_filtered(
+        &self,
+        q: &Query,
+        end: usize,
         mut stale: impl FnMut() -> bool,
+        accept: Option<super::HitFilter<'_>>,
     ) -> Result<Candidates<'_>, String> {
         let mut sparse = Vec::new();
         let mut changes = BTreeSet::new();
         let mut bits = Vec::new();
         let mut count = 0usize;
-        if !self.scan::<true>(q, &mut stale, |id, path| {
+        let emit = |id, path| {
             let Some(id) = id else {
                 changes.insert(path);
                 return;
@@ -55,12 +65,19 @@ impl Index {
                 }
             }
             set(&mut bits, id);
-        })? || stale()
-        {
+        };
+        // Keep the original monomorphized fast path for ordinary queries.
+        let complete = match accept {
+            Some(test) => {
+                self.scan::<true, true>(q, test.require_alias, test.accept, &mut stale, emit)?
+            }
+            None => self.scan::<true, false>(q, false, |_, _, _| true, &mut stale, emit)?,
+        };
+        if !complete || stale() {
             return Ok(None);
         }
         count += changes.len();
-        let take = if q.mode == Mode::Literal {
+        let take = if q.text.is_empty() || q.mode == Mode::Literal {
             count.min(end)
         } else {
             count

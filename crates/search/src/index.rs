@@ -101,8 +101,25 @@ struct Phonetic {
     initials: String,
     offsets: Vec<(u32, u32, u32)>,
 }
+impl Phonetic {
+    fn aliases(&self, i: usize, full: bool) -> &str {
+        let stream = if full { &self.full } else { &self.initials };
+        let start = |x: &(u32, u32, u32)| if full { x.0 as usize } else { x.1 as usize };
+        let end = self.offsets.get(i + 1).map_or(stream.len(), start);
+        &stream[start(&self.offsets[i])..end]
+    }
+}
 #[path = "dense.rs"]
 mod dense;
+/// Optional query-local predicate on folded key, basename and active spelling aliases.
+type Predicate<'a> = dyn FnMut(&str, &str, &str) -> bool + 'a;
+pub struct HitFilter<'a> {
+    pub accept: &'a mut Predicate<'a>,
+    /// For composite phonetic searches a filename without any spelling
+    /// cannot be a hit. A negative-only query must still visit every row.
+    pub require_alias: bool,
+}
+
 pub struct Index {
     // Original case-sensitive sort order differs from folded lookup order.
     display_order: Vec<u32>,
@@ -286,14 +303,22 @@ impl Index {
 
     pub fn search(&self, q: &Query) -> Result<Vec<&str>, String> {
         let mut result = Vec::new();
-        self.scan::<false>(q, || false, |_, path| result.push(path))?;
+        self.scan::<false, false>(
+            q,
+            false,
+            |_, _, _| true,
+            || false,
+            |_, path| result.push(path),
+        )?;
         result.sort_unstable();
         Ok(result)
     }
 
-    fn scan<'a, const FAST: bool>(
+    fn scan<'a, const FAST: bool, const FILTERED: bool>(
         &'a self,
         q: &Query,
+        require_alias: bool,
+        mut accept: impl FnMut(&str, &str, &str) -> bool,
         mut stale: impl FnMut() -> bool,
         mut emit: impl FnMut(Option<u32>, &'a str),
     ) -> Result<bool, String> {
@@ -303,7 +328,7 @@ impl Index {
         } else {
             crate::han::normalize(&text)
         };
-        if (text.is_empty() && q.kind == Kind::All && q.extension.is_empty())
+        if (!FILTERED && text.is_empty() && q.kind == Kind::All && q.extension.is_empty())
             || text.contains(['\r', '\n', '/', '\\'])
         {
             return Err("需要文件名查询 / Expected a filename fragment".into());
@@ -322,23 +347,50 @@ impl Index {
         let finder = memmem::Finder::new(text.as_bytes());
         let mut cursor = 0;
         let mut last = None;
-        let mut hit = |id: u32| {
+        let mut hit = |id: u32, aliases: &str| {
             if last == Some(id) {
                 return;
             }
             last = Some(id);
             let row = self.rows[id as usize];
             let p = self.path(id);
-            if filters(p, &p[(row.leaf - row.folded) as usize..]) && !self.delta.contains_key(p) {
+            let leaf = &p[(row.leaf - row.folded) as usize..];
+            if filters(p, leaf) && !self.delta.contains_key(p) && accept(p, leaf, aliases) {
                 emit(Some(id), self.original(id));
             }
         };
         if text.is_empty() {
-            for n in 0..self.order.len() {
-                if n % 256 == 0 && stale() {
-                    return Ok(false);
+            let mut alias_idx = 0;
+            let phonetic = if FILTERED && q.mode != Mode::Literal {
+                Some(
+                    self.phones
+                        .as_ref()
+                        .ok_or("未开启拼音 / Phonetic index disabled")?,
+                )
+            } else {
+                None
+            };
+            if let Some(ph) = phonetic.filter(|_| require_alias) {
+                for (i, &(_, _, id)) in ph.offsets.iter().enumerate() {
+                    if i % 256 == 0 && stale() {
+                        return Ok(false);
+                    }
+                    hit(id, ph.aliases(i, q.mode == Mode::Pinyin));
                 }
-                hit(n as u32);
+            } else {
+                for n in 0..self.order.len() {
+                    if n % 256 == 0 && stale() {
+                        return Ok(false);
+                    }
+                    let mut aliases = "";
+                    if let Some(ph) = phonetic
+                        && ph.offsets.get(alias_idx).is_some_and(|x| x.2 == n as u32)
+                    {
+                        aliases = ph.aliases(alias_idx, q.mode == Mode::Pinyin);
+                        alias_idx += 1;
+                    }
+                    hit(n as u32, aliases);
+                }
             }
         } else if q.mode == Mode::Literal {
             for (n, pos) in finder.find_iter(self.folded.as_bytes()).enumerate() {
@@ -351,7 +403,7 @@ impl Index {
                     self.rows.partition_point(|r| r.folded <= pos as u32) - 1
                 };
                 if pos >= self.rows[id].leaf as usize {
-                    hit(id as u32);
+                    hit(id as u32, "");
                 }
             }
         } else {
@@ -374,7 +426,11 @@ impl Index {
                         .partition_point(|s| (if full { s.0 } else { s.1 }) <= pos as u32)
                         - 1
                 };
-                hit(ph.offsets[idx].2);
+                if !FILTERED {
+                    hit(ph.offsets[idx].2, "");
+                    continue;
+                }
+                hit(ph.offsets[idx].2, ph.aliases(idx, full));
             }
         }
         for (n, (p, v)) in self.delta.iter().enumerate() {
@@ -390,7 +446,12 @@ impl Index {
                 Mode::Pinyin => &x.full,
                 Mode::Initials => &x.initials,
             };
-            if filters(p, leaf) && finder.find(hay.as_bytes()).is_some() {
+            let aliases = if q.mode == Mode::Literal { "" } else { hay };
+            if (!require_alias || !aliases.is_empty())
+                && filters(p, leaf)
+                && finder.find(hay.as_bytes()).is_some()
+                && accept(p, leaf, aliases)
+            {
                 emit(None, &x.original);
             }
         }

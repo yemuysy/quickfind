@@ -2,8 +2,8 @@
 //! A query returns every matching original path once, in lexical order.
 mod han;
 mod index;
-pub use han::ALIAS_LIMIT;
-pub use index::{Index, Kind, Mode, Query};
+pub use han::{ALIAS_LIMIT, normalize as normalize_phonetic};
+pub use index::{HitFilter, Index, Kind, Mode, Query};
 
 #[cfg(test)]
 mod tests {

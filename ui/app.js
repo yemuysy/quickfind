@@ -39,15 +39,22 @@ const strings={
  type:['文件类型','File type'],all:['所有类型','All types'],document:['文档','Documents'],picture:['图片','Images'],audio:['音频','Audio'],video:['视频','Video'],archive:['压缩包','Archives'],code:['代码','Code'],app:['程序与快捷方式','Apps & links'],other:['其他','Other'],
  language:['语言','Language'],auto:['跟随系统','System'],choose:['选择文件夹','Choose Folder'],replace:['选文件夹','Folder'],refresh:['刷新索引','Refresh index'],clear:['移除范围并删除已保存的索引','Remove scope and delete the saved index'],stop:['取消','Cancel'],
  intro:['查找文件和文件夹','Find files and folders'],introHint:['选择磁盘或文件夹开始搜索。只读取名称和路径，不读取文件内容。','Choose drives or a folder to search. QuickFind indexes names and paths without reading file contents.'],
-  prompt:['输入文件名…','Search filenames…'],ext:['扩展名','Extension'],mode:['搜索方式','Search mode'],literal:['文件名','Filename'],pinyin:['全拼','Pinyin'],initials:['首字母','Initials'],
+  prompt:['搜索名称，或输入 ext:pdf…','Search names or try ext:pdf…'],ext:['扩展名','Extension'],mode:['搜索方式','Search mode'],literal:['文件名','Filename'],pinyin:['全拼','Pinyin'],initials:['首字母','Initials'],
  results:['搜索结果','Search results'],previous:['上一页','Previous page'],next:['下一页','Next page'],show:['在文件夹中显示','Show in Folder'],
- ready:['输入名称开始搜索','Type a name to start'],readyHint:['可按文件类型或扩展名筛选，也可以用全拼和首字母查找中文名称。','Filter by type or extension, or use Pinyin and initials to find Chinese names.'],
+ ready:['输入名称开始搜索','Type a name to start'],readyHint:['空格组合关键词。试试 项目 ext:pdf !旧版、type:folder 或 path:工作。','Combine terms with spaces. Try report ext:pdf !draft, type:folder or path:Work.'],
   indexing:['正在读取文件名…','Reading filenames…'],searching:['正在查找…','Searching…'],none:['没有匹配的项目','No matches'],again:['检查拼写、搜索方式和扩展名，或刷新索引。','Check the spelling, mode and extension, or refresh the index.'],
  snapshot:['已索引 {n} 个文件','{n} files indexed'],skipped:['跳过 {n} 项','{n} skipped'],limited:['达到上限，请缩小范围','Limit reached. Choose a smaller folder.'],aliases:['{n} 项读音组合有截断','Reading variants capped for {n} items'],match:['{n} 个结果','{n} matches'],
  tips:['Ctrl + O 选择文件夹','Ctrl + O to choose a folder'],keys:['Enter 打开，Ctrl + Enter 定位','Enter to open, Ctrl + Enter to locate'],empty:['没有可检索的项目','No searchable items'],
  fail:['无法完成操作','Couldn’t complete this action'],scope:['范围不可用，请重新选择本机磁盘或普通文件夹。','This scope is unavailable. Choose a local drive or a regular folder.'],access:['文件夹不可访问，请检查权限或重新选择。','Check folder access or choose another folder.'],
  index:['索引未完成。请选择较小的文件夹，检查是否有仅大小写不同的路径。','Indexing failed. Choose a smaller folder and check for paths differing only by case.'],
- term:['请输入文件名片段，不含路径分隔符。','Enter part of a filename without path separators.'],gone:['目标已移走或更改，请刷新索引。','This result is unavailable. Refresh the index.'],error:['请重试或选择其他文件夹。','Try again or choose another folder.'],
+ term:['请缩短查询，使用单行输入。','Shorten the query and keep it on one line.'],
+ queryEdit:['请检查搜索条件','Check your search'],
+ queryQuote:['请补上结束引号，例如 "会议 记录"。','Close the quotation marks, for example "Meeting Notes".'],
+ querySyntax:['请填写搜索词，每次最多 32 个条件。排除词要写在 ! 后。','Use up to 32 terms. Put a word after ! to exclude it.'],
+ queryType:['请输入类型，例如 type:folder、type:document 或 type:image。','Enter a type such as type:folder, type:document or type:image.'],
+ queryExt:['请填写扩展名，例如 ext:pdf 或 ext:pdf;docx。','Enter an extension such as ext:pdf or ext:pdf;docx.'],
+ queryPath:['请指定一个已索引的目录，路径含空格时加引号。','Use one indexed folder. Quote paths containing spaces.'],
+ queryConflict:['搜索条件与筛选冲突。请修改条件，或按 Esc 清空。','The filters conflict. Edit the query or press Esc to clear.'],gone:['目标已移走或更改，请刷新索引。','This result is unavailable. Refresh the index.'],error:['请重试或选择其他文件夹。','Try again or choose another folder.'],
 };
 const $=id=>document.getElementById(id),invoke=(name,args)=>window.__TAURI__.core.invoke(name,args);
 let lang,scope=null,seq=0,mode='literal',start=0,items=[],total=0,selected=-1,timer,loading=false,pageRequest=0;
@@ -69,6 +76,7 @@ function language(){
 function status(s){$('status').textContent=s;$('status').title=s;}
 let currentView;
 function view(state,detail){
+ if(state==='fail'&&detail?.startsWith('query'))state='queryEdit';
  currentView=[state,detail];
  const show=!loading&&!!scope, has=state==='matches';
  for(const id of ['scope','replace','changeDrive','clear','refresh','tools'])$(id).hidden=!show;
@@ -79,7 +87,7 @@ function view(state,detail){
  $('choices').hidden=$('saveBox').hidden=show||loading;
  $('forget').hidden=!failed||loading||show;
  $('stop').hidden=!loading;
- $('count').textContent=show?tr('snapshot',scope.stats.files):'';
+ $('count').textContent=state==='none'?tr('match',0):show?tr('snapshot',scope.stats.files):'';
  if(!show){$('folder').textContent='';$('folder').removeAttribute('title');}
  if(show){
    $('folder').textContent=scope.folder.split(/[\\/]/).pop()||scope.folder;
@@ -101,7 +109,7 @@ function view(state,detail){
  status([scope.checking?tr('checking'):scope.paused?tr('paused'):scope.watching?tr('live'):tr('watch'),scope.saved?tr('saved'):'',s.limited?tr('limited'):'',s.skipped?tr('skipped',s.skipped):'',s.aliases?tr('aliases',s.aliases):'',has?tr('keys'):tr('folders',s.folders||0)].filter(Boolean).join(' · '));
 }
 function reset(){
- closeMenu(true);$('parent').hidden=true;$('text').removeAttribute('aria-activedescendant');ids=[];clearTimeout(timer);items=[];total=0;selected=-1;$('results').replaceChildren();$('results').removeAttribute('aria-activedescendant');
+ closeMenu(true);$('parent').hidden=true;$('text').removeAttribute('aria-activedescendant');ids=[];folders=[];pageRequest=0;clearTimeout(timer);items=[];total=0;selected=-1;$('results').replaceChildren();$('results').removeAttribute('aria-activedescendant');
 }
 async function load(pick,options={}){
  clearTimeout(syncTimer);syncTimer=null;
@@ -147,7 +155,7 @@ function closeScope(cancel=false){
  $('choose').focus();
 }
 const menu=$('actions');
-let menuOrigin,actionPending=false,composing=false;
+let menuOrigin,menuScroll,actionPending=false,composing=false;
 function closeMenu(restore=false){
  if(menu.hidden)return;
  menu.hidden=true;
@@ -193,7 +201,7 @@ async function perform(action){
 function showMenu(x,y){
  if(selected<0||pageRequest!==seq||actionPending||!ids[selected])return;
  const r=$('results').children[selected].getBoundingClientRect();
- menuOrigin=document.activeElement;menu.hidden=false;
+ menuOrigin=document.activeElement;menuScroll=$('results').scrollTop;menu.hidden=false;
  menu.style.left=Math.max(6,Math.min(x??(r.left+50),innerWidth-menu.offsetWidth-6))+'px';
  menu.style.top=Math.max(6,Math.min(y??r.bottom,innerHeight-menu.offsetHeight-6))+'px';
  menu.querySelector('button').focus({preventScroll:true});
@@ -211,7 +219,10 @@ menu.onkeydown=e=>{
 document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))closeMenu();});
 window.addEventListener('resize',()=>closeMenu(true));
 window.addEventListener('blur',()=>closeMenu());
-$('results').addEventListener('scroll',()=>closeMenu(true));
+// PageUp/PageDown can leave a scroll event queued when Shift+F10 opens the menu.
+$('results').addEventListener('scroll',e=>{
+ if(!menu.hidden&&e.currentTarget.scrollTop!==menuScroll)closeMenu(true);
+});
 function paint(keep){
  const frag=document.createDocumentFragment();
  items.forEach((path,i)=>{
@@ -402,25 +413,27 @@ for(const el of [$('text'),$('ext')]){
 document.addEventListener('keydown',e=>{
  if(e.isComposing||composing||e.keyCode===229||e.metaKey||document.querySelector('dialog[open]')||!menu.hidden)return;
  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key===','){e.preventDefault();openSettings();return;}
- if(e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='o'){e.preventDefault();load(true);return;}
+ if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='o'){e.preventDefault();if(!e.repeat)load(true);return;}
  if(!scope||loading)return;
- if(e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='f'){e.preventDefault();$('text').focus();$('text').select();return;}
- if(!['results','text'].includes(e.target.id))return;
- if(e.key==='Escape'){
+ if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='f'){e.preventDefault();$('text').focus();$('text').select();return;}
+ if(!['results','text','ext'].includes(e.target.id))return;
+ if(e.key==='Escape'&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){
   e.preventDefault();
   if($('text').value||$('ext').value||$('kind').value!=='all'){
    $('text').value='';$('ext').value='';$('kind').value='all';render();$('text').focus();
   }else if(!e.repeat)invoke('close_search').catch(()=>status(tr('error')));
   return;
  }
- if(!items.length)return;
+ if(!items.length||e.target.id==='ext')return;
  if(e.key==='Enter'){
   e.preventDefault();if(!e.repeat&&!e.shiftKey&&!(e.ctrlKey&&e.altKey))perform(e.ctrlKey?'reveal':e.altKey?'properties':'open');
   return;
  }
  if(e.altKey)return;
  if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='c'){e.preventDefault();if(!e.repeat)perform('copyPath');return;}
+ if(e.ctrlKey)return;
  if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();showMenu();return;}
+ if(e.shiftKey)return;
  const step=Math.max(1,Math.floor($('results').clientHeight/$('results').firstElementChild.offsetHeight)-1);
  const d={ArrowDown:1,ArrowUp:-1,PageDown:step,PageUp:-step}[e.key];
  if(d!=null){e.preventDefault();select(selected+d);}
