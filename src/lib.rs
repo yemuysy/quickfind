@@ -251,9 +251,35 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Windows TEMP can be below a hidden AppData directory. Use a visible
+    // test working directory under the same policy as the file picker.
+    fn fixture() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("quickfind-fixture-")
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap()
+    }
+    #[cfg(windows)]
+    #[test]
+    fn hidden_ancestor_blocks_selection() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+        let tmp = fixture();
+        let parent = tmp.path().join("hidden");
+        let child = parent.join("input");
+        fs::create_dir_all(&child).unwrap();
+        assert!(Catalog::scan(child.clone(), || false).is_ok());
+        let path: Vec<u16> = parent.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: this points to a live, nul-terminated path in a new fixture.
+        assert_ne!(
+            unsafe { SetFileAttributesW(path.as_ptr(), FILE_ATTRIBUTE_HIDDEN) },
+            0
+        );
+        assert!(matches!(Catalog::scan(child, || false), Err("scope")));
+    }
     #[test]
     fn live_names_only() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = fixture();
         let d = tmp.path().join("input");
         fs::create_dir(&d).unwrap();
         fs::write(d.join("银行账单.pdf"), "unsearchabletext").unwrap();
