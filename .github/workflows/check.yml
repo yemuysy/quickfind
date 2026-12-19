@@ -35,6 +35,7 @@ jobs:
       - run: node --check tests/window.js
       - run: node --check tests/search.cjs
       - run: node tests/strings.cjs
+      - run: node tests/keyboard-selection.cjs
       - run: cargo fmt --all --check
       - run: cargo test --locked --workspace --release --lib
       - run: cargo test --locked --release --bin QuickFind
