@@ -1,0 +1,14 @@
+'use strict';
+const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('node:vm');
+const source=fs.readFileSync('ui/app.js','utf8');
+const start=source.indexOf('function selectionTarget(');
+const end=source.indexOf('function select(',start);
+assert.ok(start>=0&&end>start,'selectionTarget missing');
+const ctx={};vm.runInNewContext(source.slice(start,end)+'\nresult=selectionTarget;',ctx);
+const f=ctx.result;
+assert.equal(f(-1,1,10),0);
+assert.equal(f(-1,-1,10),9);
+assert.equal(f(4,-20,10),0);
+assert.equal(f(4,20,10),9);
+assert.equal(f(0,1,0),-1);
+console.log('Keyboard selection contract OK');

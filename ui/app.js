@@ -175,9 +175,14 @@ function actionState(){
  const disabled=selected<0||!ids[selected]||pageRequest!==seq||actionPending;
  $('open').disabled=$('show').disabled=disabled;
 }
+function selectionTarget(current, delta, length){
+ if(length<=0)return -1;
+ if(current<0)return delta<0?length-1:0;
+ return Math.max(0,Math.min(length-1,current+delta));
+}
 function select(i){
  if(!items.length)return;
- selected=Math.max(0,Math.min(items.length-1,i));
+ selected=selectionTarget(selected,i-selected,items.length);
  $('parent').hidden=true;
  const el=$('results');
  [...el.children].forEach((node,k)=>node.setAttribute('aria-selected',k===selected));
@@ -459,7 +464,7 @@ document.addEventListener('keydown',e=>{
  if(e.shiftKey)return;
  const step=Math.max(1,Math.floor($('results').clientHeight/$('results').firstElementChild.offsetHeight)-1);
  const d={ArrowDown:1,ArrowUp:-1,PageDown:step,PageUp:-step}[e.key];
- if(d!=null){e.preventDefault();select(selected+d);}
+ if(d!=null){e.preventDefault();select(selectionTarget(selected,d,items.length));}
 });
 
 window.focusQuery=()=>{
