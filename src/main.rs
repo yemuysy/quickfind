@@ -539,7 +539,11 @@ async fn result_action(
                     .to_owned(),
             )),
             _ => {
-                // No session lock is held while the shell can display a dialog.
+                // Only the Windows shell requires a dedicated STA. Unix can
+                // wait on this existing blocking worker without a session lock.
+                #[cfg(not(windows))]
+                shell::dispatch(owner, &path, action)?;
+                #[cfg(windows)]
                 std::thread::Builder::new()
                     .name("quickfind-shell".into())
                     .spawn(move || shell::dispatch(owner, &path, action))

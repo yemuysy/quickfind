@@ -33,6 +33,13 @@ const strings={
  cache:['在本机保存索引，下次打开时重新核对','Save the index locally and recheck it on launch'],
  cacheHint:['保存的索引含路径和文件名。移除范围并删除已保存的索引会删除索引。未勾选时，退出即清空。','The index contains paths and filenames. Removing the search scope deletes it. Leave unchecked to discard it on exit.'],
  begin:['建立索引','Build Index'],noDrives:['未找到可用的固定磁盘，请选择文件夹。','No fixed drives available. Choose a folder instead.'],
+ rebuild:['旧版索引可能遗漏文件。请重新选择文件夹建立索引。','This older index may omit files. Choose the folder again to rebuild it.'],
+ folderIntro:['选择文件夹开始搜索。只索引名称和路径，不读取文件内容。','Choose a folder to search. QuickFind indexes names and paths without reading file contents.'],
+ folderScope:['范围不可用。请选择普通文件夹，不支持根目录和符号链接。','Choose a regular folder. Root directories and symbolic links are unsupported.'],
+ folderIndex:['索引未完成。请刷新或选择较小的文件夹。','Indexing could not finish. Refresh or choose a smaller folder.'],
+ folderRemove:['移除范围并清除本机保存的索引。原文件会保留。下次搜索需要重新建立索引。','Remove the scope and its saved index. Your files will be kept. Build a new index to search again.'],
+ manual:['手动刷新索引','Refresh manually'],
+ folderKeys:['Enter 打开，Ctrl + Enter 打开所在目录','Enter to open, Ctrl + Enter for parent folder'],
  remove:['清除已保存的索引','Delete Saved Index'],storage:['无法读取或保存索引。可清除已保存的索引并重新选择。','Could not read or save the index. Delete the saved index and choose again.'],
  checking:['正在核对索引','Rechecking index'],saved:['已保存','Saved'],live:['实时更新','Live updates'],watch:['实时更新已暂停，请刷新','Live updates paused. Refresh to retry.'],
  folders:['{n} 个文件夹','{n} folders'],progress:['已读取 {n} 项','{n} items scanned'],limit:['索引已达上限，请缩小范围。','Index limit reached. Choose a smaller scope.'],
@@ -79,7 +86,8 @@ function view(state,detail){
  if(state==='fail'&&detail?.startsWith('query'))state='queryEdit';
  currentView=[state,detail];
  const show=!loading&&!!scope, has=state==='matches';
- for(const id of ['scope','replace','changeDrive','clear','refresh','tools'])$(id).hidden=!show;
+ for(const id of ['scope','replace','clear','refresh','tools'])$(id).hidden=!show;
+ $('changeDrive').hidden=!show||!isWindows;
  for(const id of ['results','show','open'])$(id).hidden=!has;
  $('text').setAttribute('aria-expanded',String(has));
  $('pages').hidden=!has||total<=40;
@@ -90,7 +98,7 @@ function view(state,detail){
  $('count').textContent=state==='none'?tr('match',0):show?tr('snapshot',scope.stats.files):'';
  if(!show){$('folder').textContent='';$('folder').removeAttribute('title');}
  if(show){
-   $('folder').textContent=scope.folder.split(/[\\/]/).pop()||scope.folder;
+   $('folder').textContent=scope.folder.split(isWindows?/[\\/]/:'/').pop()||scope.folder;
    $('folder').title=scope.folder;
  }
  if(has){
@@ -102,7 +110,7 @@ function view(state,detail){
   $('headline').textContent=tr(state);
   $('hint').textContent=detail?tr(detail):'';
  }
- $('pause').hidden=!show||!desktop||scope.checking||(!scope.watching&&!scope.paused);
+ $('pause').hidden=!show||!isWindows||scope.checking||(!scope.watching&&!scope.paused);
  $('pause').textContent=tr(scope?.paused?'resume':'pause');
  if(!show){status(loading?'':tr('tips'));return;}
  const s=scope.stats;
@@ -145,7 +153,8 @@ window.quickUpdate=data=>{
  // Keep selection and scroll during a live refresh. Never interrupt an in-flight keystroke.
  if(!syncTimer)syncTimer=setTimeout(()=>{
    syncTimer=null;
-   if(!loading&&scope?.generation===data.generation)render(start,true);
+   // compositionend will search the committed text with the latest scope.
+   if(!loading&&!composing&&scope?.generation===data.generation)render(start,true);
  },125);
 };
 function closeScope(cancel=false){
@@ -250,7 +259,11 @@ function paint(keep){
  else{actionState();status(tr('changed'));}
 }
 
-function render(offset=0,live=false){
+function render(offset=0,live=false,fromNative=false){
+ // A page refresh can finish after compositionstart. Leave the list alone
+ // until compositionend requests page one with the newly committed text.
+ // 翻页刷新可能在选词中返回。保留当前结果，完成选词后再按新内容查第一页。
+ if(composing)return;
  if(!live){clearTimeout(syncTimer);syncTimer=null;}
  if(loading){view('indexing');return;}
  if(!scope){view('intro','introHint');return;}
@@ -261,18 +274,20 @@ function render(offset=0,live=false){
  if(!text&&!extension&&$('kind').value==='all'){invoke('clear',{request:n,forget:false}).catch(()=>{});view(scope.stats.files||scope.stats.folders?'ready':'empty','readyHint');return;}
  if(!live)view('searching');
  const run=async()=>{
+   if(n!==seq||composing)return;
    try{
      const r=await invoke('search',{request:n,generation:scope.generation,text,filter:[extension,$("kind").value],start,mode});
-     if(n!==seq)return;
+     if(n!==seq||composing)return;
      if(!r.rows.length&&offset>0&&live){render();return;}
      if(live&&items.length&&JSON.stringify(ids)===JSON.stringify(r.ids)&&JSON.stringify(items)===JSON.stringify(r.rows)&&JSON.stringify(folders)===JSON.stringify(r.folders)){
        total=r.total;pageRequest=n;view('matches');actionState();return;
      }
      reset();ids=r.ids;items=r.rows;folders=r.folders;total=r.total;pageRequest=n;
      if(items.length)paint(keep);else view('none','again');
-   }catch(e){if(n===seq){reset();view('fail',strings[e]?e:'error');}}
+   }catch(e){if(n===seq&&!composing){reset();view('fail',strings[e]?e:'error');}}
  };
- if(live)run();else timer=setTimeout(run,18);
+ // A native handoff already contains the committed text. Keep regular typing debounced.
+ if(live||fromNative)run();else timer=setTimeout(run,18);
 }
 let preference='auto',returnFocus=null;
 try{
@@ -288,7 +303,7 @@ $('language').onchange=()=>{
  const choice=$('language').value;
  try{localStorage.setItem('language',choice);}
  catch{$('language').value=preference;notice('saveFailed');return;}
- preference=choice;language();notice('');if(desktop)readPreferences();
+ preference=choice;language();notice('');if(isWindows)readPreferences();
  const scroll=$('results').scrollTop;
  if(items.length){
   const keep=ids[selected]??-1;
@@ -300,7 +315,7 @@ function openSettings(){
  if(document.querySelector('dialog[open]'))return;
  closeMenu(true);
  returnFocus=document.activeElement;
- notice('');$('settings').showModal();$('preferenceList').scrollTop=0;if(desktop)readPreferences();
+ notice('');$('settings').showModal();$('preferenceList').scrollTop=0;if(isWindows)readPreferences();
 }
 $('settingsButton').onclick=openSettings;
 $('settings').onclose=()=>{
@@ -308,9 +323,16 @@ $('settings').onclose=()=>{
  else window.focusQuery();
  returnFocus=null;
 };
-const desktop=navigator.userAgent.includes('Windows');
+const isWindows=navigator.userAgent.includes('Windows');
 let options=null,updating=false,readId=0;
-$('winPrefs').hidden=!desktop;
+$('winPrefs').hidden=!isWindows;
+if(!isWindows){
+ $('drive').hidden=true;$('choose').classList.add('primary');
+ menu.querySelectorAll('[data-windows-only]').forEach(node=>node.remove());
+ // Folder-only hosts open the parent. They cannot select the file in Explorer.
+ for(const [key,local] of Object.entries({introHint:'folderIntro',scope:'folderScope',index:'folderIndex',removeHint:'folderRemove',show:'parent',keys:'folderKeys',watch:'manual'}))
+   strings[key]=strings[local];
+}
 const actions={keys:'shortcut',rememberKey:'remember',background:'background',login:'login'};
 function displayOptions(){
  const config=options??{};
@@ -426,6 +448,7 @@ document.addEventListener('keydown',e=>{
  }
  if(!items.length||e.target.id==='ext')return;
  if(e.key==='Enter'){
+  if(e.altKey&&!isWindows)return;
   e.preventDefault();if(!e.repeat&&!e.shiftKey&&!(e.ctrlKey&&e.altKey))perform(e.ctrlKey?'reveal':e.altKey?'properties':'open');
   return;
  }
@@ -448,7 +471,7 @@ window.wakeSearch=(settings,resume,edit)=>{
  if(resume&&scope?.paused)load(false);
  if(edit&&scope&&!loading&&!document.querySelector('dialog[open]')){
    const search=$('text');
-   if(search.value!==edit.text){search.value=edit.text;render();}
+   if(search.value!==edit.text){search.value=edit.text;render(0,false,true);}
    search.focus();search.setSelectionRange(edit.start,edit.end);
    if(settings)openSettings();
  }else if(settings)openSettings();else window.focusQuery();
@@ -461,7 +484,7 @@ window.saveForTray=()=>{
 async function initialize(){
  language();displayOptions();
  if(!window.__TAURI__){render();return;}
- if(!desktop){await load(false,{restore:true});return;}
+ if(!isWindows){await load(false,{restore:true});return;}
  try{
   const data=await invoke('attach',{zh:!lang});
   options=data.options;displayOptions();

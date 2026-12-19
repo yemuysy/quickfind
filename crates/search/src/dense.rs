@@ -59,7 +59,7 @@ impl Index {
                 return;
             }
             if bits.is_empty() {
-                bits.resize(self.display_order.len().div_ceil(64), 0u64);
+                bits.resize(self.order.len().div_ceil(64), 0u64);
                 for n in sparse.drain(..) {
                     set(&mut bits, n);
                 }
@@ -88,7 +88,7 @@ impl Index {
         if !dense {
             sparse.sort_unstable_by_key(|&id| self.original(id));
         }
-        let order = if dense { &self.display_order } else { &sparse };
+        let order = if dense { self.display_order() } else { &sparse };
         for (n, &id) in order.iter().enumerate() {
             if n % 512 == 0 && stale() {
                 return Ok(None);

@@ -175,7 +175,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn outside_is_excluded() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = fixture();
         let root = tmp.path().join("root");
         fs::create_dir(&root).unwrap();
         std::os::unix::fs::symlink(tmp.path(), root.join("loop")).unwrap();
@@ -241,6 +241,78 @@ mod tests {
             .total,
             0
         );
+    }
+    #[test]
+    fn snapshot_after_directory_refresh_and_replacement() {
+        let tmp = fixture();
+        let root = tmp.path().join("scope");
+        let dir = root.join("测试");
+        fs::create_dir_all(dir.join("obsolete")).unwrap();
+        fs::create_dir_all(root.join("keep")).unwrap();
+        fs::write(dir.join("obsolete/old.txt"), b"").unwrap();
+        fs::write(root.join("keep/still.txt"), b"").unwrap();
+        let mut db = scan(root, || false).unwrap();
+        let cache = Storage::inside(tmp.path().join("cache"));
+        let save = |db: &Library| {
+            cache.publish(cache.prepare(db, || false).unwrap()).unwrap();
+            cache.restore(|| false).unwrap().unwrap()
+        };
+        db.reconcile(0, Path::new("测试")).unwrap();
+        assert_eq!(query(&save(&db), "old", Kind::All, 0).total, 1);
+        fs::rename(&dir, tmp.path().join("retired")).unwrap();
+        db.reconcile(0, Path::new("测试")).unwrap();
+        let kept = save(&db);
+        assert_eq!(query(&kept, "still", Kind::All, 0).total, 1);
+        assert_eq!(query(&kept, "old", Kind::All, 0).total, 0);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("new.txt"), b"").unwrap();
+        db.reconcile(0, Path::new("测试")).unwrap();
+        let latest = save(&db);
+        assert_eq!(query(&latest, "new", Kind::All, 0).total, 1);
+        assert_eq!(query(&latest, "still", Kind::All, 0).total, 1);
+        let snapshot = fs::read(tmp.path().join("cache/index-v1.qfi")).unwrap();
+        assert!(!std::str::from_utf8(&snapshot[32..])
+            .unwrap()
+            .contains("obsolete"));
+    }
+
+    #[test]
+    fn snapshot_platform_format_and_legacy_identity() {
+        use sha2::{Digest, Sha256};
+        let tmp = fixture();
+        let input = tmp.path().join("scope");
+        fs::create_dir(&input).unwrap();
+        fs::write(input.join("report.txt"), b"").unwrap();
+        let cache = Storage::inside(tmp.path().join("cache"));
+        let db = scan(input, || false).unwrap();
+        cache
+            .publish(cache.prepare(&db, || false).unwrap())
+            .unwrap();
+        let file = tmp.path().join("cache/index-v1.qfi");
+        let data = fs::read(&file).unwrap();
+        let payload = &data[32..];
+        let split = payload.iter().position(|&c| c == b'\n').unwrap();
+        let expected = if cfg!(unix) {
+            "QuickFind2-unix"
+        } else {
+            "QuickFind1"
+        };
+        assert_eq!(&payload[..split], expected.as_bytes());
+        let write = |format: &str| {
+            let body = [format.as_bytes(), &payload[split..]].concat();
+            let hash = Sha256::digest(&body);
+            let bytes = [&hash[..], &body[..]].concat();
+            fs::write(&file, &bytes).unwrap();
+            bytes
+        };
+        let legacy = write("QuickFind1");
+        #[cfg(unix)]
+        assert!(matches!(cache.restore(|| false), Err("rebuild")));
+        #[cfg(windows)]
+        assert_eq!(cache.restore(|| false).unwrap().unwrap().stats.files, 1);
+        assert_eq!(fs::read(&file).unwrap(), legacy);
+        write("QuickFind-future");
+        assert!(matches!(cache.restore(|| false), Err("storage")));
     }
     #[test]
     fn restore_rechecks_root_and_checksum() {

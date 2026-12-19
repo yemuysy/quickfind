@@ -157,9 +157,12 @@ impl Plan {
                         text = value;
                     }
                 }
-                if text.contains(['\\', '/']) || (!literal && text.starts_with("path:")) {
+                if text.contains('/')
+                    || (cfg!(windows) && text.contains('\\'))
+                    || (!literal && text.starts_with("path:"))
+                {
                     let path = text.strip_prefix("path:");
-                    let normalized = path.unwrap_or(text).replace('\\', "/");
+                    let normalized = super::display_path(path.unwrap_or(text));
                     let component = normalized.trim_matches('/');
                     if component.is_empty()
                         || normalized.starts_with("//")
@@ -323,7 +326,7 @@ impl Plan {
             let Some(path) = parents.paths[i].to_str() else {
                 return false;
             };
-            let normalized = path.replace('\\', "/").to_lowercase();
+            let normalized = super::display_path(path).to_lowercase();
             let hay = format!("/{}/", normalized.trim_matches('/'));
             *state = if hay.contains(&scope.component) {
                 Directory::All
@@ -407,8 +410,14 @@ mod tests {
             ("!Meeting file:", 5),
             ("path:工作 type:file", 5),
             ("!path:工作 file:", 4),
+            (r#"path:"D:/Client Files/工作" ext:pdf !旧"#, 2),
+            (r#""D:/Client Files/工作/Meeting Notes.md""#, 1),
+            (r#""D:/Client Files/工作/" !旧版 type:file"#, 4),
+            #[cfg(windows)]
             (r#"path:"D:\Client Files\工作" ext:pdf !旧"#, 2),
+            #[cfg(windows)]
             (r#""D:\Client Files\工作\Meeting Notes.md""#, 1),
+            #[cfg(windows)]
             (r#""D:\Client Files\工作\" !旧版 type:file"#, 4),
             ("path:其他 ext:docx,txt", 2),
             ("path:absent", 0),

@@ -28,6 +28,11 @@ function mock(data){
   }
   if(op!=='search')throw Error(op+' was not allowed')
   queries.push(args)
+  if(window.deferEmptyPage&&args.start===40){
+   window.deferEmptyPage=false
+   await new Promise(r=>{window.finishPage=r})
+   return {rows:[],folders:[],ids:[],total:0}
+  }
   if(args.text==='"Meeting Notes'){await new Promise(r=>setTimeout(r,90));throw 'queryQuote'}
   if(args.text==='type:unknown')throw 'queryType'
   if(args.text==='folder: ext:pdf')throw 'queryConflict'
@@ -135,11 +140,13 @@ async function test(){
     t.dispatchEvent(new CompositionEvent('compositionstart'))
     t.value='项目'
     t.dispatchEvent(new InputEvent('input',{isComposing:true}))
+    // A live index refresh may arrive in the middle of an IME session.
+    quickUpdate({...scope})
   })
   await press('Control+Enter')
   assert.equal((await audit()).actions.length,4)
   const calls=await p.evaluate(()=>queries.length)
-  await p.waitForTimeout(45)
+  await p.waitForTimeout(180)
   assert.equal(await p.evaluate(()=>queries.length),calls)
   await p.evaluate(()=>{
    const t=document.getElementById('text')
@@ -147,6 +154,42 @@ async function test(){
    t.dispatchEvent(new CompositionEvent('compositionend'))
   })
   await p.waitForFunction(()=>items.length===40&&total===30000)
+  // Page two disappears after a live request has already started. Do not
+  // issue a fallback search or clear the old list while choosing a candidate.
+  // 先发翻页刷新，再开始组词。这时返回空页也不能查询半成品拼音。
+  await p.locator('#next').click()
+  await p.waitForFunction(()=>start===40&&pageRequest===seq&&items.length===40)
+  await field.focus()
+  await p.evaluate(()=>{window.deferEmptyPage=true;quickUpdate({...scope})})
+  await p.waitForFunction(()=>typeof window.finishPage==='function')
+  const sent=await p.evaluate(()=>{
+   const t=$('text')
+   t.dispatchEvent(new CompositionEvent('compositionstart'))
+   t.value='xiangmu'
+   t.dispatchEvent(new InputEvent('input',{isComposing:true}))
+   finishPage()
+   return queries.length
+  })
+  await p.waitForTimeout(80)
+  assert.equal(await p.evaluate(()=>queries.length),sent,'no preedit after a late empty page')
+  assert.ok(await p.evaluate(()=>start===40&&items.length===40&&$('text').value==='xiangmu'))
+  await p.evaluate(()=>{
+   const t=$('text')
+   t.value='type:document ext:pdf;docx !旧版'
+   t.dispatchEvent(new CompositionEvent('compositionend'))
+   t.dispatchEvent(new InputEvent('input'))
+  })
+  await p.waitForFunction(()=>start===0&&pageRequest===seq&&items.length===40)
+  assert.equal(await p.evaluate(()=>queries.length),sent+1)
+  // A completed native edit is ready now. Reusing that same edit is a no-op.
+  assert.ok(await p.evaluate(()=>{
+    const old=queries.length
+    const edit={text:'xmjh ext:pdf !旧版',start:1,end:3}
+    wakeSearch(false,false,edit)
+    wakeSearch(false,false,edit)
+    return queries.length===old+1&&queries.at(-1).text===edit.text&&$('text').selectionEnd===3
+  }))
+  await p.waitForFunction(()=>total===2143)
   await p.locator('[data-mode=initials]').click()
   await field.fill('xmjh ext:pdf !旧版')
   await p.waitForFunction(()=>total===2143&&queries.at(-1).mode==='initials')
@@ -164,7 +207,53 @@ async function test(){
   await p.waitForFunction(l=>document.documentElement.lang===l&&currentView?.[0]==='ready',alternate)
   await bounds()
   assert.deepEqual(errors,[])
-  results.push({locale,width,height,colorScheme,hint:prompt,syntaxErrorCases:6,pageErrors:errors.length,retainedInput:true,lateResponseIgnored:true,simulatedIME:true,correctFolders:true,overflow:false,emptyActionsBlocked:true,queuedScrollIgnored:true,shortcuts:true,languagePersisted:true})
+  results.push({locale,width,height,colorScheme,hint:prompt,syntaxErrorCases:6,pageErrors:errors.length,retainedInput:true,lateResponseIgnored:true,simulatedIME:true,noPreeditOnRefresh:true,lateEmptyPageDuringIME:true,immediateNativeHandoff:true,correctFolders:true,overflow:false,emptyActionsBlocked:true,queuedScrollIgnored:true,shortcuts:true,languagePersisted:true})
+  await ctx.close()
+ }
+ // A folder-only host must not offer Windows-only features. This exercises
+ // the web UI with a stub, not a Linux or macOS native file manager.
+ for(const [locale,width,height,colorScheme] of [['en',570,410,'dark'],['zh-CN',1000,720,'light']]){
+  const ctx=await browser.newContext({locale,colorScheme,offline:true,viewport:{width,height},userAgent:'Linux QuickFind test'})
+  const p=await ctx.newPage()
+  p.setDefaultTimeout(3000)
+  const errors=[]
+  p.on('pageerror',e=>errors.push(String(e)))
+  await p.route(/^https?:/,r=>r.abort())
+  await p.addInitScript(()=>{
+    window.audit=[]
+    window.__TAURI__={core:{invoke:async(op,args)=>{
+      if(op==='load'&&args.restore)throw 'rebuild'
+      if(op==='load'&&args.pick)return {folder:'/tmp/客户\\资料',generation:2,stats:{files:1}}
+      if(op==='clear')return
+      if(op==='search')return {rows:['/tmp/客户\\资料/计划\\工作.md'],ids:[1],folders:[false],total:1}
+      if(op==='result_action'){audit.push(args.action);return null}
+      throw new Error(op)
+    }}}
+  })
+  await p.goto(url)
+  await p.waitForFunction(()=>currentView?.[1]==='rebuild')
+  assert.ok(await p.evaluate(()=>$('hint').textContent===tr('rebuild')&&$('drive').hidden&&!$('forget').hidden))
+  await p.locator('#choose').click()
+  await p.waitForFunction(()=>currentView[0]==='ready')
+  assert.ok(await p.evaluate(()=>$('folder').textContent==='客户\\资料'&&$('changeDrive').hidden&&$('pause').hidden&&$('status').textContent.includes(tr('manual'))))
+  await p.locator('#text').fill('计划\\工作')
+  await p.waitForFunction(()=>total===1)
+  assert.ok(await p.evaluate(()=>$('show').textContent===tr('parent')&&document.querySelector('#results .name').textContent==='计划\\工作.md'))
+  await p.keyboard.press('Alt+Enter')
+  await p.keyboard.press('Control+Enter')
+  assert.deepEqual(await p.evaluate(()=>audit),['reveal'])
+  await p.keyboard.press('Shift+F10')
+  await p.waitForSelector('#actions')
+  await p.keyboard.press('End')
+  assert.ok(await p.evaluate(()=>document.activeElement.dataset.action==='copyName'&&!menu.querySelector('[data-action="properties"]')))
+  await p.keyboard.press('Escape')
+  await p.keyboard.press('Control+,')
+  await p.waitForSelector('#settings[open]')
+  assert.ok(await p.evaluate(()=>$('winPrefs').hidden&&$('language')===document.activeElement))
+  await p.keyboard.press('Escape')
+  await p.waitForFunction(()=>document.activeElement===$('text'))
+  assert.deepEqual(errors,[])
+  results.push({locale,width,height,colorScheme,host:'folder-only',literalBackslash:true,oldSnapshotNotice:true,propertiesHidden:true,settings:true})
   await ctx.close()
  }
  console.log(JSON.stringify({chromium:browser.version(),results},null,2))

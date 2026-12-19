@@ -3,7 +3,15 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use std::io::{BufWriter, Read, Seek, Write as IoWrite};
+use std::num::NonZeroU32;
 use tempfile::NamedTempFile;
+// Previous Unix snapshots folded identities and silently omitted valid
+// filenames. Never publish those incomplete results, even during a refresh.
+// Keep the original Windows format and filename for existing installations.
+#[cfg(unix)]
+const FORMAT: &str = "QuickFind2-unix";
+#[cfg(not(unix))]
+const FORMAT: &str = "QuickFind1";
 const MAX_CACHE: u64 = 384 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Storage(PathBuf);
@@ -40,22 +48,47 @@ impl Storage {
                     .and_then(|_| out.write_all(b"\n"))
                     .map_err(|_| "storage")
             };
-            line(b"QuickFind1")?;
+            line(FORMAT.as_bytes())?;
             line(&serde_json::to_vec(&lib.roots).map_err(|_| "storage")?)?;
             line(&serde_json::to_vec(&lib.stats).map_err(|_| "storage")?)?;
-            for p in &lib.parents.paths {
+            // Reconciliation retires IDs without renumbering live rows. A
+            // recreated directory can therefore share its path with a dead ID.
+            // Compact only the serialized copy. Fresh scans pay no mapping cost.
+            let parents = &lib.parents;
+            let mut remap = (parents.by_path.len() != parents.paths.len())
+                .then(|| vec![None; parents.paths.len()]);
+            let mut next = 0u32;
+            for (id, p) in parents.paths.iter().enumerate() {
                 if stale() {
                     return Err("stale");
                 }
+                if let Some(map) = &mut remap {
+                    if parents.by_path.get(p).copied() != Some(id as u32) {
+                        continue;
+                    }
+                    // One-based for a compact optional mapping (4 bytes/ID).
+                    next += 1;
+                    map[id] = NonZeroU32::new(next);
+                }
                 line(p.to_str().ok_or("storage")?.as_bytes())?;
             }
+            let mut row = String::new();
             for index in [&lib.files, &lib.folders] {
                 line(b"")?;
                 for key in index.current_rows() {
                     if stale() {
                         return Err("stale");
                     }
-                    line(key.as_bytes())?;
+                    if let Some(map) = &remap {
+                        let (id, leaf) = key.split_once('/').ok_or("storage")?;
+                        let old = usize::from_str_radix(id, 16).map_err(|_| "storage")?;
+                        let current = map.get(old).copied().flatten().ok_or("storage")?.get() - 1;
+                        row.clear();
+                        write!(row, "{current:05x}/{leaf}").unwrap();
+                        line(row.as_bytes())?;
+                    } else {
+                        line(key.as_bytes())?;
+                    }
                 }
             }
             out.flush().map_err(|_| "storage")?;
@@ -93,8 +126,11 @@ impl Storage {
         let mut lines = std::str::from_utf8(&data[32..])
             .map_err(|_| "storage")?
             .lines();
-        if lines.next() != Some("QuickFind1") {
-            return Err("storage");
+        match lines.next() {
+            Some(FORMAT) => {}
+            #[cfg(unix)]
+            Some("QuickFind1") => return Err("rebuild"),
+            _ => return Err("storage"),
         }
         let roots: Vec<Root> =
             serde_json::from_str(lines.next().ok_or("storage")?).map_err(|_| "storage")?;

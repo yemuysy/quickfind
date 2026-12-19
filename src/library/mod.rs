@@ -58,10 +58,17 @@ pub fn volumes() -> Vec<String> {
     vec![]
 }
 fn component(name: &str) -> bool {
-    !name.is_empty()
-        && !name.ends_with([' ', '.'])
-        && !name.contains(['/', '\\', ':'])
+    !matches!(name, "" | "." | "..")
+        && !name.contains('/')
+        && (cfg!(unix) || (!name.ends_with([' ', '.']) && !name.contains(['\\', ':'])))
         && !name.chars().any(char::is_control)
+}
+fn display_path(path: &str) -> String {
+    if cfg!(unix) {
+        path.to_owned()
+    } else {
+        path.replace('\\', "/")
+    }
 }
 fn valid_relative(p: &Path) -> bool {
     !p.is_absolute() && p.components().all(|part|matches!(part,std::path::Component::Normal(n) if n.to_str().is_some_and(component)))
@@ -106,6 +113,19 @@ fn identity(p: &Path) -> R<[u64; 2]> {
 }
 impl Root {
     pub fn grant(path: PathBuf) -> R<Self> {
+        // On Unix a trailing slash or "/." makes lstat follow a final symlink.
+        // Strip redundant separators before checking, without resolving links.
+        #[cfg(unix)]
+        let path = {
+            if path.components().any(|c| match c {
+                std::path::Component::RootDir => false,
+                std::path::Component::Normal(n) => !n.to_str().is_some_and(component),
+                _ => true,
+            }) {
+                return Err("scope");
+            }
+            path.components().collect::<PathBuf>()
+        };
         let _guards = chain(&path)?;
         if path.parent().is_none() && !volumes().iter().any(|v| Path::new(v) == path) {
             return Err("scope");
@@ -222,12 +242,12 @@ impl Library {
         if stop() {
             return Err("stale");
         }
-        let fi = Index::build(&files, true).map_err(|_| "index")?;
+        let fi = Index::build_native(&files, true).map_err(|_| "index")?;
         drop(files);
         if stop() {
             return Err("stale");
         }
-        let fo = Index::build(&folders, true).map_err(|_| "index")?;
+        let fo = Index::build_native(&folders, true).map_err(|_| "index")?;
         stats.aliases = fi.capped_entries() + fo.capped_entries();
         validate(&roots)?;
         Ok(Self {
@@ -292,7 +312,14 @@ impl Library {
                     names.stats.skipped += 1;
                     continue;
                 };
-                if !component(&name) || !acceptable(&meta) || !seen.insert(name.to_lowercase()) {
+                if !component(&name)
+                    || !acceptable(&meta)
+                    || !seen.insert(if cfg!(unix) {
+                        name.clone()
+                    } else {
+                        name.to_lowercase()
+                    })
+                {
                     names.stats.skipped += 1;
                     continue;
                 }
@@ -363,8 +390,7 @@ impl Library {
             for row in result.paths.into_iter().take(remaining) {
                 let (dir, leaf) = self.parents.decode(row)?;
                 let path = dir.join(leaf);
-                page.rows
-                    .push(path.to_str().ok_or("index")?.replace('\\', "/"));
+                page.rows.push(display_path(path.to_str().ok_or("index")?));
                 page.folders.push(folder);
             }
         }

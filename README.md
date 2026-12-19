@@ -48,6 +48,14 @@ Choose **Settings…** in the lower left or press **Ctrl + ,**. The language ini
 - Initial scan limits include 4 million entries, 160 MiB of name data, 750,000 directory paths, 96 MiB of directory text and a depth limit. These are safeguards, not memory or speed guarantees. Choose a smaller scope if coverage is limited. Some alternate pronunciations may be omitted.
 - The Windows test fixture covers live changes and snapshot recovery. Full-drive coverage, real login, physical shortcut activation, IME handoff, Explorer selection and like-for-like performance against Everything still need verification. Keep your existing search tool until it meets your needs. Screenshots use synthetic data.
 
+## Linux and macOS core
+
+Windows is the packaged desktop target. The Rust core also supports a manually selected Unix folder. It keeps distinct spellings of names, including case variants on case-sensitive volumes. Search remains case-insensitive. Use `/` as a separator. A backslash is part of a filename. Regular UTF-8 names can contain colons, trailing spaces and trailing dots. The scanner skips control characters, invalid UTF-8 and symbolic links. A filesystem root, a path through a symbolic link and overlapping roots are refused. Choose a trusted local folder. Mounted filesystems and dotfiles can be included. These checks do not lock a Unix directory against concurrent replacement.
+
+A Unix snapshot uses a separate format. Select the folder again to rebuild a legacy index, which may have omitted valid names. Windows keeps its existing snapshot format. The folder-only interface offers manual refresh and opening the parent directory. Drive selection, automatic monitoring, Properties, background mode, system-wide shortcuts and login launch remain Windows features.
+
+Run `cargo test --locked --workspace --no-default-features --release --lib --test unix_scope` for core checks without a desktop runtime. Linux under WSL has been tested with synthetic folders. Linux and macOS graphical integration, permissions and native shortcuts still require device checks. No Unix installer is available.
+
 ## Build and checks
 
 Use a Windows x64 Rust MSVC toolchain, Visual Studio C++ build tools, WebView2 Runtime and Node.js for the checks.

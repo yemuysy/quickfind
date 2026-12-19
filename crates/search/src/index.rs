@@ -1,4 +1,4 @@
-//! Compact immutable base plus a small, case-insensitive in-memory update map.
+//! Compact immutable base plus an update map. Identity and search case may differ.
 use crate::han::Han;
 use memchr::memmem;
 use serde::Deserialize;
@@ -69,13 +69,14 @@ fn fold(s: &str) -> String {
     }
 }
 
-fn key(path: &str) -> Result<String, String> {
-    if path.contains(['\r', '\n', '\\', '\0', ':'])
+fn validate(path: &str, unix_names: bool) -> Result<(), String> {
+    if (unix_names && path.chars().any(char::is_control))
+        || (!unix_names && path.contains(['\r', '\n', '\\', '\0', ':']))
         || path.split('/').any(|c| matches!(c, "" | "." | ".."))
     {
         return Err("需要安全相对路径 / Invalid relative path".into());
     }
-    Ok(fold(path))
+    Ok(())
 }
 fn leaf_offset(p: &str) -> usize {
     p.rfind('/').map_or(0, |pos| pos + 1)
@@ -92,6 +93,8 @@ struct Row {
 }
 struct Extra {
     original: String,
+    #[cfg(unix)]
+    folded: String,
     full: String,
     initials: String,
 }
@@ -121,8 +124,10 @@ pub struct HitFilter<'a> {
 }
 
 pub struct Index {
-    // Original case-sensitive sort order differs from folded lookup order.
-    display_order: Vec<u32>,
+    // Unix keys retain the exact spelling. Windows keys are case insensitive.
+    unix_names: bool,
+    // Allocate a second order only when key and display collations differ.
+    display_order: Option<Vec<u32>>,
     original: String,
     folded: String,
     rows: Vec<Row>,
@@ -138,12 +143,19 @@ impl Index {
     }
 
     pub fn build(data: &str, pinyin: bool) -> Result<Self, String> {
+        Self::build_with_keys(data, pinyin, false)
+    }
+    pub fn build_native(data: &str, pinyin: bool) -> Result<Self, String> {
+        Self::build_with_keys(data, pinyin, cfg!(unix))
+    }
+    fn build_with_keys(data: &str, pinyin: bool, unix_names: bool) -> Result<Self, String> {
         let n = data.lines().count();
         if data.len() >= (u32::MAX as usize) / 8 {
             return Err("超出实验索引容量 / Experimental index capacity exceeded".into());
         }
         let mut base = Self {
-            display_order: Vec::new(),
+            unix_names,
+            display_order: None,
             original: String::with_capacity(data.len()),
             folded: String::with_capacity(data.len()),
             rows: Vec::with_capacity(n + 1),
@@ -161,7 +173,8 @@ impl Index {
             },
         };
         for (id, p) in data.lines().enumerate() {
-            let folded = key(p)?;
+            validate(p, unix_names)?;
+            let folded = fold(p);
             let leaf = leaf_offset(&folded);
             base.rows.push(Row {
                 original: base.original.len() as u32,
@@ -193,15 +206,26 @@ impl Index {
             leaf: base.folded.len() as u32,
         });
         let mut order = std::mem::take(&mut base.order);
-        order.sort_unstable_by(|a, b| base.path(*a).cmp(base.path(*b)));
-        if order.windows(2).any(|w| base.path(w[0]) == base.path(w[1])) {
+        order.sort_unstable_by(|a, b| base.identity(*a).cmp(base.identity(*b)));
+        if order
+            .windows(2)
+            .any(|w| base.identity(w[0]) == base.identity(w[1]))
+        {
             return Err("路径重复 / Duplicate path".into());
         }
-        let mut display: Vec<_> = (0..n as u32).collect();
-        display.sort_unstable_by(|a, b| base.original(*a).cmp(base.original(*b)));
-        base.display_order = display;
+        // Native Unix keys already sort by original spelling. Folded keys
+        // can often share that order too, even when input rows are shuffled.
+        if !unix_names && !order.is_sorted_by_key(|&id| base.original(id)) {
+            let mut display: Vec<_> = (0..n as u32).collect();
+            display.sort_unstable_by_key(|&id| base.original(id));
+            base.display_order = Some(display);
+        }
         base.order = order;
         Ok(base)
+    }
+
+    fn display_order(&self) -> &[u32] {
+        self.display_order.as_deref().unwrap_or(&self.order)
     }
 
     fn path(&self, id: u32) -> &str {
@@ -212,9 +236,24 @@ impl Index {
         let i = id as usize;
         &self.original[self.rows[i].original as usize..self.rows[i + 1].original as usize - 1]
     }
+    fn identity(&self, id: u32) -> &str {
+        if self.unix_names {
+            self.original(id)
+        } else {
+            self.path(id)
+        }
+    }
+    fn key(&self, path: &str) -> Result<String, String> {
+        validate(path, self.unix_names)?;
+        Ok(if self.unix_names {
+            path.to_owned()
+        } else {
+            fold(path)
+        })
+    }
     fn in_base(&self, k: &str) -> bool {
         self.order
-            .binary_search_by(|id| self.path(*id).cmp(k))
+            .binary_search_by(|id| self.identity(*id).cmp(k))
             .is_ok()
     }
     fn exists(&self, k: &str) -> bool {
@@ -227,20 +266,24 @@ impl Index {
         self.order
             .iter()
             .copied()
-            .filter(|id| !self.delta.contains_key(self.path(*id)))
+            .filter(|id| !self.delta.contains_key(self.identity(*id)))
             .map(|id| self.original(id))
             .chain(self.delta.values().flatten().map(|e| e.original.as_str()))
     }
     pub fn children(&self, directory: &str) -> Vec<String> {
-        let prefix = fold(directory) + "/";
+        let prefix = (if self.unix_names {
+            directory.to_owned()
+        } else {
+            fold(directory)
+        }) + "/";
         let first = self
             .order
-            .partition_point(|id| self.path(*id) < prefix.as_str());
+            .partition_point(|id| self.identity(*id) < prefix.as_str());
         self.order[first..]
             .iter()
             .copied()
-            .take_while(|id| self.path(*id).starts_with(&prefix))
-            .filter(|id| !self.delta.contains_key(self.path(*id)))
+            .take_while(|id| self.identity(*id).starts_with(&prefix))
+            .filter(|id| !self.delta.contains_key(self.identity(*id)))
             .map(|id| self.original(id).to_owned())
             .chain(
                 self.delta
@@ -251,22 +294,22 @@ impl Index {
             .collect()
     }
     pub fn original_for(&self, path: &str) -> Option<&str> {
-        let k = key(path).ok()?;
+        let k = self.key(path).ok()?;
         if let Some(extra) = self.delta.get(&k) {
             return extra.as_ref().map(|v| v.original.as_str());
         }
         let n = self
             .order
-            .binary_search_by(|id| self.path(*id).cmp(&k))
+            .binary_search_by(|id| self.identity(*id).cmp(&k))
             .ok()?;
         Some(self.original(self.order[n]))
     }
     pub fn contains_path(&self, path: &str) -> bool {
-        key(path).is_ok_and(|k| self.exists(&k))
+        self.key(path).is_ok_and(|k| self.exists(&k))
     }
     pub fn change(&mut self, before: Option<&str>, after: Option<&str>) -> Result<(), String> {
-        let old = before.map(key).transpose()?;
-        let new = after.map(key).transpose()?;
+        let old = before.map(|p| self.key(p)).transpose()?;
+        let new = after.map(|p| self.key(p)).transpose()?;
         if old.is_none() && new.is_none()
             || old.as_ref().is_some_and(|k| !self.exists(k))
             || new != old && new.as_ref().is_some_and(|k| self.exists(k))
@@ -274,12 +317,21 @@ impl Index {
             return Err("变更冲突 / Update conflict".into());
         }
         let mut extra = Extra {
+            #[cfg(unix)]
+            folded: String::new(),
             original: String::new(),
             full: String::new(),
             initials: String::new(),
         };
         if let (Some(k), Some(p)) = (&new, after) {
             extra.original = p.into();
+            #[cfg(unix)]
+            let k = if self.unix_names {
+                extra.folded = fold(k);
+                &extra.folded
+            } else {
+                k
+            };
             if let Some(ph) = &mut self.phones {
                 ph.han.append(
                     stem(&k[leaf_offset(k)..]),
@@ -329,14 +381,16 @@ impl Index {
             crate::han::normalize(&text)
         };
         if (!FILTERED && text.is_empty() && q.kind == Kind::All && q.extension.is_empty())
-            || text.contains(['\r', '\n', '/', '\\'])
+            || text.contains(['\r', '\n', '/'])
+            || (!self.unix_names && text.contains('\\'))
         {
             return Err("需要文件名查询 / Expected a filename fragment".into());
         }
         let folder = if q.folder.is_empty() {
             String::new()
         } else {
-            key(&q.folder)? + "/"
+            validate(&q.folder, self.unix_names)?;
+            fold(&q.folder) + "/"
         };
         let ext = fold(&q.extension);
         let filters = |p: &str, leaf: &str| {
@@ -355,7 +409,10 @@ impl Index {
             let row = self.rows[id as usize];
             let p = self.path(id);
             let leaf = &p[(row.leaf - row.folded) as usize..];
-            if filters(p, leaf) && !self.delta.contains_key(p) && accept(p, leaf, aliases) {
+            if filters(p, leaf)
+                && !self.delta.contains_key(self.identity(id))
+                && accept(p, leaf, aliases)
+            {
                 emit(Some(id), self.original(id));
             }
         };
@@ -440,6 +497,8 @@ impl Index {
             let Some(x) = v else {
                 continue;
             };
+            #[cfg(unix)]
+            let p = if self.unix_names { &x.folded } else { p };
             let leaf = &p[leaf_offset(p)..];
             let hay = match q.mode {
                 Mode::Literal => leaf,
@@ -462,7 +521,7 @@ impl Index {
             .order
             .iter()
             .copied()
-            .filter(|id| !self.delta.contains_key(self.path(*id)))
+            .filter(|id| !self.delta.contains_key(self.identity(*id)))
             .map(|id| self.original(id))
             .collect();
         list.extend(self.delta.values().flatten().map(|v| v.original.as_str()));
@@ -481,6 +540,34 @@ mod tests {
             kind: Default::default(),
             folder: String::new(),
             extension: String::new(),
+        }
+    }
+    #[test]
+    fn dense_display_order_shares_only_identical_collations() {
+        let keys = (0..400)
+            .rev()
+            .map(|i| format!("a/report{i:03}\n"))
+            .collect::<String>();
+        let folded = Index::build(&keys, false).unwrap();
+        assert!(folded.display_order.is_none());
+        let mixed = format!("{keys}a/Report999");
+        let mut windows = Index::build(&mixed, false).unwrap();
+        assert!(windows.display_order.is_some());
+        let query = q("report", Mode::Literal);
+        for index in [
+            &mut windows,
+            &mut Index::build_native(&mixed, false).unwrap(),
+        ] {
+            if cfg!(unix) && index.unix_names {
+                assert!(index.display_order.is_none());
+            }
+            index
+                .change(Some("a/report000"), Some("a/REPORT0010"))
+                .unwrap();
+            let (count, rows) = index.candidates(&query, 40, || false).unwrap().unwrap();
+            assert_eq!(count, 401);
+            assert_eq!(&rows[..3], ["a/REPORT0010", "a/Report999", "a/report001"]);
+            assert_eq!(rows, index.search(&query).unwrap()[..40]);
         }
     }
     #[test]
