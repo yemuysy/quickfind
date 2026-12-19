@@ -60,4 +60,4 @@ jobs:
           set -eu
           gh run download "$GITHUB_RUN_ID" -n QuickFind-windows-x64
           sha256sum --check SHA256SUMS.txt
-          gh release create "$TAG" --verify-tag --title "QuickFind $TAG" --notes "本地文件名与拼音搜索 · Local filename and pinyin search for Windows x64" "QuickFind-$TAG-windows-x64.zip" SHA256SUMS.txt
+          gh release create "$TAG" --verify-tag --title "QuickFind $TAG" --notes "双击或按 Enter 打开，Ctrl+Enter 定位，右键复制路径。左下角新增设置。 · Open with Enter or a double-click, locate with Ctrl+Enter, copy paths from the context menu and find Settings in the lower left." "QuickFind-$TAG-windows-x64.zip" SHA256SUMS.txt

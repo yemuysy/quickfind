@@ -37,8 +37,10 @@
    $('kind').value='folder';$('kind').onchange();await wait(()=>items.length);
    check(total===scope.stats.folders&&folders.every(Boolean),'folders');
    assertView();
-   $('keys').click();check($('keySheet').open,'confirm before hotkey');$('keySheet').close('cancel');
-   check($('keys').getAttribute('aria-pressed')==='false','shortcut disabled');
+   $('settingsButton').click();
+   check($('settings').open&&!$('keys').checked,'settings opens with shortcut disabled');
+   check($('settings').scrollWidth<=$('settings').clientWidth,'settings layout');
+   $('done').click();await sleep(35);
    $('text').value='';$('kind').value='document';$('kind').onchange();await wait(()=>items.length);
    check(total>=3,'type only');assertView();
    $('kind').value='picture';$('kind').onchange();enter('text','项目计划');
@@ -54,6 +56,53 @@
    $('text').dispatchEvent(new CompositionEvent('compositionend'));
    await wait(()=>items.length===3);
    enter('ext','.txt');await wait(()=>items.length===2);
+   // Intercept only the final OS action. Every row still goes through the production resolver.
+   const copied=[];
+   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async v=>copied.push(v)}});
+   const key=(key,opts={},target=$('text'))=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
+   const actions=async()=>JSON.parse(await invoke('calls'));
+   const acted=async n=>{await wait(()=>!actionPending);const log=await actions();check(log.length===n,'OS call count '+n+' got '+log.length);return log.at(-1);};
+   $('text').focus();
+   key(',',{ctrlKey:true});check($('settings').open,'keyboard settings');
+   const idBefore=ids[selected],queryBefore=$('text').value;
+   for(const pref of ['auto',l==='en'?'zh-CN':'en',l]){
+     $('language').value=pref;$('language').onchange();
+     check(localStorage.getItem('language')===pref&&ids[selected]===idBefore&&$('text').value===queryBefore,'settings preserve results');
+   }
+   $('settings').close();await sleep(45);
+   check(document.activeElement===$('text'),'settings returns focus');
+   const base=(await actions()).length;
+   const first=items[0].replaceAll('/','\\'),second=items[1].replaceAll('/','\\');
+   $('results').children[0].click();check(selected===0,'click selects');
+   key('Enter',{isComposing:true});key('Enter',{repeat:true});key('Enter',{},$('ext'));await acted(base);
+   key('Enter');check((await acted(base+1))==='Open|'+first,'Enter opens the file');
+   key('Enter',{ctrlKey:true});check((await acted(base+2))==='Reveal|'+first,'Ctrl Enter locates');
+   key('Enter',{altKey:true});check((await acted(base+3))==='Properties|'+first,'properties');
+   key('c',{ctrlKey:true,shiftKey:true});await wait(()=>copied.length===1);check(copied[0]===first,'path round trip');
+   key('F10',{shiftKey:true});check(!menu.hidden&&menu.contains(document.activeElement),'keyboard menu');
+   key('Escape',{},document.activeElement);check(menu.hidden,'dismiss');
+   const row=$('results').children[1];
+   row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:innerWidth-1,clientY:innerHeight-1}));
+   check(selected===1&&!menu.hidden&&menu.getBoundingClientRect().right<=innerWidth&&menu.getBoundingClientRect().bottom<=innerHeight,'menu fits');
+   menu.querySelector('[data-action="copyName"]').click();await wait(()=>copied.length===2);
+   check(copied[1]==='Meeting Notes.txt','name');
+   row.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));check((await acted(base+4))==='Open|'+second,'double click');
+   $('show').click();check((await acted(base+5))==='Reveal|'+second,'reveal button');
+   $('open').click();check((await acted(base+6))==='Open|'+second,'open button');
+   for(const change of [{request:seq-1},{generation:scope.generation+1},{id:0}]){
+     const rejected=await invoke('result_action',{request:seq,generation:scope.generation,id:ids[0],action:'open',...change}).then(()=>false,()=>true);
+     check(rejected,'stale action denied');
+   }
+   await acted(base+6);
+   for(const [name,kind] of [['项目计划','all'],['画面','all'],['Beta','folder']]){
+    $('kind').value=kind;enter('ext','');enter('text',name);
+    await wait(()=>items.length===1);
+    const expected=items[0].replaceAll('/','\\');
+    key('Enter');await wait(()=>!actionPending);check((await actions()).at(-1)==='Open|'+expected,'type '+kind+' '+name);
+    $('results').children[0].dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+    await wait(()=>!actionPending);check((await actions()).at(-1)==='Open|'+expected,'dblclick '+name);
+   }
+   $('kind').value='all';enter('text','Meeting Notes');enter('ext','.txt');await wait(()=>items.length===2);
    $('text').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
    check(selected===1,'keyboard');
    enter('ext','');enter('text','0');await wait(()=>items.length===40);
@@ -84,7 +133,9 @@
      check(scope.stats.files===(name?1001:1000),'live count '+step);
    }
    $('refresh').click();await wait(()=>scope&&!loading);check(scope.stats.files===1000,'reload');
-   $('clear').click();await wait(()=>!scope);check(!items.length&&$('results').hidden,'forget');check(!$('folder').title&&!$('folder').textContent,'forget path');
+   $('clear').click();check($('removeScope').open,'confirmation');
+   $('removeScope').close('cancel');await sleep(30);check(!!scope,'canceled removal');
+   $('clear').click();$('removeScope').close('remove');await wait(()=>!scope);check(!items.length&&$('results').hidden,'forget');check(!$('folder').title&&!$('folder').textContent,'forget path');
    await sleep(55);await load(false,{restore:true});check(!scope&&!failed,'cache removed');
   }
   await invoke('complete',{report:{ok:true,latencies,width:innerWidth,height:innerHeight,checks,dark:matchMedia('(prefers-color-scheme: dark)').matches}});

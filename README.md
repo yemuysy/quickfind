@@ -11,10 +11,17 @@ Search files and folders on Windows by name, Chinese pinyin or initials. Combine
 ## Find a file
 
 1. Select **Choose Drives** and confirm one or more local fixed drives, or use **Choose Folder** (**Ctrl + O**) for a smaller search. Nothing is selected on first launch.
-2. Optionally save the index. QuickFind stores names and paths in `%LOCALAPPDATA%\QuickFind\index-v1.qfi` without encryption. On restart it restores the snapshot and rescans the selected locations to catch changes made while closed. Results may be incomplete during verification. Switching scope replaces the current selection. Use **×** next to Refresh to stop watching and delete the saved index. Your files are untouched.
-3. Choose **Filename**, **Pinyin** or **Initials**. Find 项目计划.pdf by entering `xiangmujihua` or `xmjh`. Leave the query empty to filter by type or extension. Clear the extension to include folders. **Ctrl + F** focuses search. **↑** and **↓** select results. **Enter** requests selection in File Explorer.
+2. Optionally save the index. QuickFind stores names and paths in `%LOCALAPPDATA%\QuickFind\index-v1.qfi` without encryption. On restart it restores the snapshot and rescans the selected locations to catch changes made while closed. Results may be incomplete during verification. Switching scope replaces the current selection. Use **×** next to Refresh and confirm to stop watching and delete the saved index. Your files are untouched.
+3. Choose **Filename**, **Pinyin** or **Initials**. Find 项目计划.pdf by entering `xiangmujihua` or `xmjh`. Leave the query empty to filter by type or extension. Clear the extension to include folders. **Ctrl + F** focuses search. **↑** and **↓** select results. Click once to select. Press **Enter** or double-click to open a file, folder or shortcut directly.
 4. While the app runs, it monitors names in the chosen locations. If monitoring pauses or results seem stale, refresh the index. If a saved location has changed or the snapshot is unreadable, delete the saved index and select the location again.
-5. The language follows Windows initially and remembers your choice. Click the keyboard button to enable **Ctrl + Alt + Space** for this session only. Click again to disable. If unavailable, use the window directly. Minimizing keeps the window, index and monitoring active. Closing quits and releases the shortcut. No login item or background service is installed.
+5. **Ctrl + Enter** selects the item in Explorer. **Ctrl + Shift + C** copies its full path. **Alt + Enter** shows properties. Right-click or press **Shift + F10** to access these commands and Copy Name. **Page Up / Down** moves within the current page. **Esc** dismisses the menu, clears filters or closes the search window.
+6. If an item moves or changes, select it again or refresh. QuickFind rechecks the current scope, query and item identity before dispatch. Only open programs and shortcuts you trust.
+
+## Settings
+
+Choose **Settings…** in the lower left or press **Ctrl + ,**. The language initially follows Windows. Changes take effect immediately and are remembered. The optional **Ctrl + Alt + Space** shortcut is off by default and lasts for this session. If it is taken, the search window still works. Minimizing keeps the window, index and monitoring active. Closing quits and releases the shortcut. No login item or background service is installed.
+
+![QuickFind Settings](docs/screenshots/settings-en.png)
 
 ## Coverage
 
@@ -32,4 +39,4 @@ cargo test --locked --workspace --release --lib
 cargo build --locked --release --bin QuickFind
 ```
 
-Run `target/release/QuickFind.exe` beside its loader DLL if emitted. Windows CI packages each main build. Only matching stable version tags publish releases. Regenerate both screenshots with `node tests/screenshots.cjs <chrome-path>`. The optional `tests/window.js` harness needs an isolated WebView with a synthetic 1,000-file fixture and test-only mutation and completion commands. It is excluded from the application. See [third-party notices](THIRD-PARTY.txt).
+Run `target/release/QuickFind.exe` beside its loader DLL if emitted. Windows CI packages each main build. Only matching stable version tags publish releases. Regenerate the screenshots with `node tests/screenshots.cjs <chrome-path>`. The optional `tests/window.js` harness needs an isolated WebView with a synthetic 1,000-file fixture and test-only mutation, action log and completion commands. Record shell dispatches in the fixture instead of launching external apps. It is excluded from the application. See [third-party notices](THIRD-PARTY.txt).

@@ -12,17 +12,15 @@
 <button class="quiet" id="replace" data-t="replace" hidden></button>
 <button id="refresh" hidden data-label="refresh"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.5 6M20 4v6h-6"/></svg></button>
 <button id="clear" hidden data-label="clear"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-<button id="keys" data-label="shortcut" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 10h.2M10 10h.2M14 10h.2M18 10h.2M8 15h8"/></svg></button>
-<select id="language" data-label="language"><option value="auto" data-t="auto"></option><option value="zh-CN">简体中文</option><option value="en">English</option></select>
 </header>
 <section id="tools" hidden>
 <div id="bar">
-<label id="field"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="text" autocomplete="off" spellcheck="false" maxlength="220" data-label="prompt"></label>
+<label id="field"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="text" role="combobox" aria-haspopup="listbox" aria-controls="results" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" maxlength="220" data-label="prompt"></label>
 <select id="kind" data-label="type"></select><input id="ext" data-label="ext" spellcheck="false" maxlength="24" autocomplete="off">
 </div>
 <div id="controls">
 <div id="modes" role="group" data-label="mode"><button data-mode="literal" data-t="literal" aria-pressed="true"></button><button data-mode="pinyin" data-t="pinyin" aria-pressed="false"></button><button data-mode="initials" data-t="initials" aria-pressed="false"></button></div>
-<span id="count"></span></div>
+<span id="count" aria-live="polite"></span></div>
 </section>
 <main>
 <section id="empty">
@@ -38,11 +36,47 @@
 </section>
 <div id="results" role="listbox" tabindex="0" data-label="results" hidden></div>
 </main>
-<footer><span role="status" aria-live="polite" id="status"></span><div class="space"></div>
+<footer>
+<button id="settingsButton" class="quiet" aria-haspopup="dialog" aria-keyshortcuts="Control+," title="Ctrl + ,">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 2-.7 2.6-1.9.8L5 4.2 2.2 7l1.2 2.4-.8 1.9L1 12v1.2l2 .6.8 1.9-1.1 2.1 2.7 2.6 2.2-1 1.8.7.7 2.4h3.8l.7-2.4 1.8-.7 2.2 1 2.7-2.6-1.1-2.1.8-1.9 2-.6V11l-2.4-.8-.7-1.8L21 6.3l-2.6-2.5-2.2 1.1-1.7-.6L14 2z"/><circle cx="12" cy="12" r="3.6"/></svg>
+<span data-t="settings"></span></button><span role="status" aria-live="polite" id="status"></span><div class="space"></div>
 <div id="pages" hidden><button id="previous" data-label="previous">‹</button><span id="range"></span><button id="next" data-label="next">›</button></div>
-<button class="primary" id="show" data-t="show" hidden></button>
+<button id="parent" data-t="parent" hidden></button>
+<button id="show" data-t="show" aria-keyshortcuts="Control+Enter" hidden></button>
+<button class="primary" id="open" data-t="open" aria-keyshortcuts="Enter" hidden></button>
 </footer>
-<dialog id="keySheet"><form method="dialog"><h2 data-t="shortcut"></h2><p data-t="explain"></p><div><button value="cancel" data-t="stop" autofocus></button><button value="agree" class="primary" data-t="enable"></button></div></form></dialog>
+<div id="actions" role="menu" data-label="actions" hidden>
+<button role="menuitem" data-action="open" tabindex="-1"><span data-t="open"></span><kbd>Enter</kbd></button>
+<button role="menuitem" data-action="reveal" tabindex="-1"><span data-t="show"></span><kbd>Ctrl + Enter</kbd></button>
+<hr>
+<button role="menuitem" data-action="copyPath" tabindex="-1"><span data-t="copyPath"></span><kbd>Ctrl + Shift + C</kbd></button>
+<button role="menuitem" data-action="copyName" tabindex="-1" data-t="copyName"></button>
+<hr>
+<button role="menuitem" data-action="properties" tabindex="-1"><span data-t="properties"></span><kbd>Alt + Enter</kbd></button>
+</div>
+<dialog id="settings" aria-labelledby="settingsTitle">
+<form method="dialog">
+<h2 id="settingsTitle" data-t="settingsTitle"></h2>
+<div class="pref">
+<label for="language" data-t="language"></label>
+<select id="language" autofocus><option value="auto" data-t="auto"></option><option value="zh-CN">简体中文</option><option value="en">English</option></select>
+</div>
+<div class="pref" id="shortcutRow">
+<label for="keys" data-t="shortcut"></label>
+<input type="checkbox" id="keys" role="switch" aria-describedby="shortcutHint">
+</div>
+<p id="shortcutHint" data-t="explain"></p>
+<p id="prefStatus" role="status"></p>
+<div><button class="primary" data-t="done" id="done"></button></div>
+</form>
+</dialog>
+<dialog id="removeScope" aria-labelledby="removeTitle" aria-describedby="removeHint">
+<form method="dialog">
+<h2 id="removeTitle" data-t="removeScope"></h2>
+<p id="removeHint" data-t="removeHint"></p>
+<div><button value="cancel" data-t="stop" autofocus></button><button value="remove" data-t="removeNow" class="destructive"></button></div>
+</form>
+</dialog>
 <dialog id="driveSheet" aria-labelledby="driveTitle"><form method="dialog">
 <h2 id="driveTitle" data-t="drives"></h2><p data-t="driveHint"></p>
 <div id="options" role="group" aria-labelledby="driveTitle"></div>

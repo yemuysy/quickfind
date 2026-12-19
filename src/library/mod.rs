@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+pub mod actions;
 #[cfg(windows)]
 pub mod events;
 pub mod storage;

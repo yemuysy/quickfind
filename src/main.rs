@@ -1,13 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod hotkey;
 mod instance;
+mod shell;
+use quickfind::library::actions::{Action, Results, Selection};
 use quickfind::{
-    library::{self, storage::Storage, Library, Page, Root, Stats},
+    library::{self, storage::Storage, Library, Root, Stats},
     R,
 };
 use quickfind_search::{Kind, Mode};
-#[cfg(windows)]
-use std::path::PathBuf;
+
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -18,12 +19,12 @@ use std::{
 use tauri::WebviewWindow;
 type Shared = Arc<App>;
 type Catalog = Arc<RwLock<Library>>;
-type PageRef = (u64, Vec<String>, Vec<bool>);
+
 #[derive(Default)]
 struct Session {
     active: Option<Catalog>,
     generation: u64,
-    last_page: Option<PageRef>,
+    last_page: Option<Selection>,
     #[cfg(windows)]
     watch: Option<library::events::Subscription>,
     saved: bool,
@@ -404,7 +405,7 @@ async fn search(
     mode: Mode,
     filter: (String, Kind),
     start: usize,
-) -> R<Page> {
+) -> R<Results> {
     let app = Arc::clone(app.inner());
     app.begin(request)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -415,7 +416,7 @@ async fn search(
             }
             (s.active.clone().ok_or("scope")?, s.checking)
         };
-        let r = {
+        let (mut selection, r) = {
             let lib = db.read().map_err(|_| "error")?;
             library::validate(&lib.roots)?;
             let mut r = lib.search(text, mode, filter, start, || app.stale(request))?;
@@ -427,7 +428,7 @@ async fn search(
                     }
                 }
             }
-            r
+            Selection::capture(&lib, generation, request, r, || app.stale(request))?
         };
         let mut s = app.lock()?;
         if app.stale(request)
@@ -436,46 +437,74 @@ async fn search(
         {
             return Err("stale");
         }
-        s.last_page = Some((request, r.rows.clone(), r.folders.clone()));
+        let r = selection.assign(s.last_page.as_ref(), r);
+        s.last_page = Some(selection);
         Ok(r)
     })
     .await
     .map_err(|_| "error")?
 }
 #[tauri::command]
-fn reveal(app: tauri::State<'_, Shared>, request: u64, slot: usize) -> R<()> {
-    let s = app.lock()?;
-    let (_, rows, folders) = s
-        .last_page
-        .as_ref()
-        .filter(|(n, _, _)| *n == request && !app.stale(request))
-        .ok_or("gone")?;
-    let db = s
-        .active
-        .as_ref()
-        .ok_or("scope")?
-        .read()
-        .map_err(|_| "error")?;
-    let p = db.verify(
-        rows.get(slot).ok_or("gone")?,
-        *folders.get(slot).ok_or("gone")?,
-    )?;
-    #[cfg(windows)]
-    {
-        let exe =
-            PathBuf::from(std::env::var_os("SystemRoot").ok_or("error")?).join("explorer.exe");
-        std::process::Command::new(exe)
-            .arg("/select,")
-            .arg(p)
-            .spawn()
-            .map_err(|_| "gone")?;
+async fn result_action(
+    window: WebviewWindow,
+    app: tauri::State<'_, Shared>,
+    generation: u64,
+    request: u64,
+    id: u64,
+    action: Action,
+) -> R<Option<String>> {
+    if window.label() != "main" {
+        return Err("gone");
     }
+    #[cfg(windows)]
+    let owner = window.hwnd().map_err(|_| "shellError")?.0 as isize;
     #[cfg(not(windows))]
-    std::process::Command::new("xdg-open")
-        .arg(p.parent().ok_or("gone")?)
-        .spawn()
-        .map_err(|_| "gone")?;
-    Ok(())
+    let owner = 0;
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = {
+            let s = app.lock()?;
+            if app.stale(request) || s.generation != generation {
+                return Err("gone");
+            }
+            let page = s.last_page.as_ref().ok_or("gone")?;
+            let db = s
+                .active
+                .as_ref()
+                .ok_or("scope")?
+                .read()
+                .map_err(|_| "error")?;
+            page.resolve(&db, generation, request, id, action)?
+        };
+        if app.stale(request) {
+            return Err("gone");
+        }
+        match action {
+            Action::CopyPath => Ok(Some(path.to_str().ok_or("gone")?.to_owned())),
+            Action::CopyName => Ok(Some(
+                path.file_name()
+                    .and_then(|v| v.to_str())
+                    .ok_or("gone")?
+                    .to_owned(),
+            )),
+            _ => {
+                // No session lock is held while the shell can display a dialog.
+                std::thread::Builder::new()
+                    .name("quickfind-shell".into())
+                    .spawn(move || shell::dispatch(owner, &path, action))
+                    .map_err(|_| "shellError")?
+                    .join()
+                    .map_err(|_| "shellError")??;
+                Ok(None)
+            }
+        }
+    })
+    .await
+    .map_err(|_| "error")?
+}
+#[tauri::command]
+fn close_search(window: WebviewWindow) -> R<()> {
+    window.close().map_err(|_| "error")
 }
 fn main() {
     #[cfg(windows)]
@@ -496,7 +525,8 @@ fn main() {
             load,
             clear,
             search,
-            reveal,
+            result_action,
+            close_search,
             hotkey::shortcut
         ])
         .run(tauri::generate_context!())
