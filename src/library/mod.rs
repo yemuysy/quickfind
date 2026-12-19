@@ -168,21 +168,47 @@ struct Parents {
     by_path: HashMap<Arc<Path>, u32>,
     paths: Vec<Arc<Path>>,
     bytes: usize,
+    // Directory notifications can create and remove the same paths many
+    // times. Reuse retired IDs so the in-memory parent table stays bounded
+    // during a long resident session. Snapshot writing still compacts the
+    // live rows independently.
+    free: Vec<u32>,
 }
 impl Parents {
     fn intern(&mut self, path: &Path) -> R<u32> {
         if let Some(id) = self.by_path.get(path) {
             return Ok(*id);
         }
-        let id = self.paths.len();
-        if id >= DIR_LIMIT || self.bytes + path.as_os_str().len() > DIR_BYTES {
+        let id = self.free.pop().map_or(self.paths.len(), |id| id as usize);
+        let old_bytes = self.paths.get(id).map_or(0, |old| old.as_os_str().len());
+        let bytes = self
+            .bytes
+            .saturating_sub(old_bytes)
+            .saturating_add(path.as_os_str().len());
+        if id >= DIR_LIMIT || bytes > DIR_BYTES {
+            if id < self.paths.len() {
+                self.free.push(id as u32);
+            }
             return Err("limit");
         }
         let p = Arc::<Path>::from(path);
-        self.bytes += p.as_os_str().len();
-        self.paths.push(p.clone());
+        self.bytes = bytes;
+        if id == self.paths.len() {
+            self.paths.push(p.clone());
+        } else {
+            self.paths[id] = p.clone();
+        }
         self.by_path.insert(p, id as u32);
         Ok(id as u32)
+    }
+    fn release(&mut self, path: &Path) {
+        let Some(id) = self.by_path.remove(path) else {
+            return;
+        };
+        if let Some(old) = self.paths.get(id as usize) {
+            self.bytes = self.bytes.saturating_sub(old.as_os_str().len());
+        }
+        self.free.push(id);
     }
     fn decode<'a>(&self, key: &'a str) -> R<(&Path, &'a str)> {
         let (num, leaf) = key.split_once('/').ok_or("index")?;
@@ -422,7 +448,7 @@ impl Library {
     fn remove_directory(&mut self, root: PathBuf) -> R<()> {
         let mut queue = vec![root];
         while let Some(dir) = queue.pop() {
-            let Some(id) = self.parents.by_path.remove(dir.as_path()) else {
+            let Some(&id) = self.parents.by_path.get(dir.as_path()) else {
                 continue;
             };
             let prefix = format!("{id:05x}");
@@ -437,6 +463,7 @@ impl Library {
                 queue.push(dir.join(self.parents.decode(&key)?.1));
                 self.edits += 1;
             }
+            self.parents.release(&dir);
         }
         Ok(())
     }
@@ -514,5 +541,34 @@ impl Library {
         }
         self.stats.aliases = self.files.capped_entries() + self.folders.capped_entries();
         Ok(self.edits != before)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Parents;
+    use std::path::Path;
+
+    #[test]
+    fn parent_ids_are_reused_after_directory_removal() {
+        let mut parents = Parents::default();
+        let first = parents.intern(Path::new("/tmp/quickfind-parent")).unwrap();
+        let count = parents.paths.len();
+        let bytes = parents.bytes;
+        parents.release(Path::new("/tmp/quickfind-parent"));
+        assert_eq!(parents.by_path.len(), 0);
+        assert_eq!(parents.free, vec![first]);
+        assert_eq!(parents.bytes, 0);
+
+        let second = parents
+            .intern(Path::new("/tmp/quickfind-parent-new"))
+            .unwrap();
+        assert_eq!(second, first);
+        assert_eq!(parents.paths.len(), count);
+        assert!(parents.bytes <= bytes + "/tmp/quickfind-parent-new".len());
+        assert_eq!(
+            parents.decode("00000/child").unwrap().0,
+            Path::new("/tmp/quickfind-parent-new")
+        );
     }
 }
