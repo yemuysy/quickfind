@@ -292,6 +292,7 @@ fn pause(app: &AppHandle) -> R<()> {
     s.watch = None;
     let update = state(&s)?;
     drop(s);
+    shared.join_sync();
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.eval(format!("window.quickUpdate?.({})", json!(update)));
     }
@@ -312,6 +313,7 @@ fn quit(app: &AppHandle) {
     if let Ok(mut s) = db.lock() {
         *s = Default::default();
     }
+    db.join_sync();
     app.remove_tray_by_id(TRAY);
     app.exit(0)
 }
@@ -607,6 +609,7 @@ pub fn close(window: &tauri::Window) -> bool {
             if let Ok(mut s) = db.lock() {
                 *s = Default::default();
             };
+            db.join_sync();
         }
         return false;
     }

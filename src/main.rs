@@ -44,6 +44,10 @@ struct App {
     current: AtomicU64,
     build: Mutex<()>,
     loading: AtomicU64,
+    // Keep the live-update consumer joinable so pause and full quit can
+    // release it deterministically after closing the directory subscription.
+    #[cfg(windows)]
+    sync: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 impl App {
     fn lock(&self) -> R<std::sync::MutexGuard<'_, Session>> {
@@ -60,6 +64,24 @@ impl App {
             return Err("stale");
         }
         Ok(())
+    }
+    #[cfg(windows)]
+    fn replace_sync(&self, next: std::thread::JoinHandle<()>) {
+        let old = self
+            .sync
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.replace(next));
+        if let Some(old) = old {
+            let _ = old.join();
+        }
+    }
+    #[cfg(windows)]
+    fn join_sync(&self) {
+        let old = self.sync.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(old) = old {
+            let _ = old.join();
+        }
     }
 }
 #[derive(serde::Serialize, Clone)]
@@ -208,7 +230,7 @@ fn consume(app: &Shared, w: &AppHandle, gen: u64, feed: library::events::Feed) -
         let mut changed = false;
         if !rebuild {
             for group in paths.chunks(32) {
-                if app.stopped(gen) {
+                if app.stopped(gen) || app.lock()?.paused {
                     return Ok(());
                 }
                 let mut lib = db.write().map_err(|_| "error")?;
@@ -319,6 +341,8 @@ async fn load(
                 ..Default::default()
             };
         }
+        #[cfg(windows)]
+        app.join_sync();
         let _build = app.build.lock().map_err(|_| "error")?;
         if app.stopped(request) {
             return Err("stale");
@@ -364,9 +388,11 @@ async fn load(
             None
         };
         drop(_build);
-        std::thread::Builder::new()
+        let sync_app = app.clone();
+        let sync = std::thread::Builder::new()
             .name("quickfind-sync".into())
             .spawn(move || {
+                let app = sync_app;
                 let run = || -> R<()> {
                     if checking {
                         refresh(&app, &window, request)?;
@@ -403,6 +429,8 @@ async fn load(
                 }
             })
             .map_err(|_| "error")?;
+        #[cfg(windows)]
+        app.replace_sync(sync);
         Ok(Some(scope))
     })
     .await
