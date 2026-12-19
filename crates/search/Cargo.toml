@@ -1,0 +1,9 @@
+[package]
+name="quickfind-search"
+version="0.1.0"
+edition="2024"
+license="MIT"
+[dependencies]
+memchr="2.8.4"
+serde={version="1",features=["derive"]}
+pinyin={version="=0.10.0",default-features=false,features=["plain","heteronym"]}

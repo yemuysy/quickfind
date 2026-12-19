@@ -1,0 +1,8 @@
+[package]
+name="quickfind-ranking"
+version="0.1.0"
+edition="2024"
+license="MIT"
+[dependencies]
+quickfind-search={path="../search"}
+pinyin={version="=0.10.0",default-features=false,features=["plain","heteronym"]}
