@@ -7,8 +7,24 @@ const strings={
  shellError:['系统未能完成操作，请检查关联程序或快捷方式。','Check the default app or shortcut and try again.'],
  settings:['设置…','Settings…'],settingsTitle:['QuickFind 设置','QuickFind Settings'],done:['完成','Done'],
  saveFailed:['无法保存，已保留原设置。请重试。','Couldn’t save. Your previous setting was kept. Try again.'],
- shortcut:['本次运行启用全局快捷键','Global shortcut for this session'],
- explain:['按 Ctrl + Alt + 空格唤醒搜索。最小化时索引仍在内存中。关闭窗口会退出并释放快捷键，不会设置登录自启。','Press Ctrl + Alt + Space to focus search. The index stays in memory while minimized. Closing the window quits and releases the shortcut. Start at login stays off.'],
+ configError:['后台设置文件无法读取，原文件已保留。请检查文件后重启。','Background preferences couldn’t be read. The file was kept. Check it and restart.'],
+ shortcuts:['快捷键','Shortcut'],
+ shortcut:['启用 Ctrl + Alt + 空格','Enable Ctrl + Alt + Space'],
+ rememberKey:['下次启动时继续启用','Keep enabled on next launch'],
+ explain:['运行时按快捷键即可搜索。默认仅本次有效，完全退出后释放。','Press the shortcut to search while QuickFind is running. It lasts for this session unless remembered.'],
+ backgroundTitle:['后台与登录','Background and login'],
+ background:['关闭窗口后留在托盘','Keep running in the tray on close'],
+ login:['登录时启动','Start at login'],
+ backgroundHint:['常驻会保留索引并监听所选目录，占用内存。可从托盘暂停更新或完全退出。登录启动需先开启常驻，只恢复已保存的索引。','Background mode keeps the index in memory and watches selected folders. Pause updates or quit from the tray. Login requires background mode and restores only a saved index.'],
+ pause:['暂停更新','Pause'],resume:['恢复更新','Resume'],paused:['更新已暂停，结果可能过期','Updates paused. Results may be outdated.'],
+ trayFailed:['无法创建托盘图标。关闭窗口将退出，请重试。','Tray unavailable. Closing the window will quit. Try again.'],
+ needTray:['请先开启关闭窗口后留在托盘。','Enable background mode first.'],
+ disableLogin:['请先关闭登录时启动，再关闭常驻。','Turn off Start at login before disabling background mode.'],
+ loginBlocked:['Windows 已禁用此启动项。可在系统设置中更改。','Windows disabled this startup item. Review Startup Apps in Windows Settings.'],
+ loginConflict:['启动项指向其他位置，请先核对原安装。','The startup entry points elsewhere. Review the previous installation first.'],
+ loginError:['无法读取或更改登录启动项。请检查系统权限后重试。','Unable to read or change login startup. Check system permissions and try again.'],
+ backgroundOn:['关闭窗口会保留索引。请从托盘完全退出。','Closing keeps the index active. Quit from the tray to stop.'],
+ backgroundOff:['下次关闭窗口时将完全退出。','Closing the window will now quit QuickFind.'],
  removeScope:['移除搜索范围？','Remove Search Scope?'],removeHint:['停止实时更新并清除本机保存的索引。原始文件会保留。下次搜索需要重新建立索引。','Live updates will stop and the saved index will be deleted. Your files will be kept. Build a new index to search again.'],
  removeNow:['移除','Remove'],
  conflict:['快捷键已被占用或系统拒绝注册。','Shortcut unavailable. Another app may be using it.'],on:['Ctrl + Alt + 空格已启用','Ctrl + Alt + Space is on.'],off:['全局快捷键已关闭','Global shortcut is off'],
@@ -78,9 +94,11 @@ function view(state,detail){
   $('headline').textContent=tr(state);
   $('hint').textContent=detail?tr(detail):'';
  }
+ $('pause').hidden=!show||!desktop||scope.checking||(!scope.watching&&!scope.paused);
+ $('pause').textContent=tr(scope?.paused?'resume':'pause');
  if(!show){status(loading?'':tr('tips'));return;}
  const s=scope.stats;
- status([scope.checking?tr('checking'):scope.watching?tr('live'):tr('watch'),scope.saved?tr('saved'):'',s.limited?tr('limited'):'',s.skipped?tr('skipped',s.skipped):'',s.aliases?tr('aliases',s.aliases):'',has?tr('keys'):tr('folders',s.folders||0)].filter(Boolean).join(' · '));
+ status([scope.checking?tr('checking'):scope.paused?tr('paused'):scope.watching?tr('live'):tr('watch'),scope.saved?tr('saved'):'',s.limited?tr('limited'):'',s.skipped?tr('skipped',s.skipped):'',s.aliases?tr('aliases',s.aliases):'',has?tr('keys'):tr('folders',s.folders||0)].filter(Boolean).join(' · '));
 }
 function reset(){
  closeMenu(true);$('parent').hidden=true;$('text').removeAttribute('aria-activedescendant');ids=[];clearTimeout(timer);items=[];total=0;selected=-1;$('results').replaceChildren();$('results').removeAttribute('aria-activedescendant');
@@ -245,7 +263,7 @@ function render(offset=0,live=false){
  };
  if(live)run();else timer=setTimeout(run,18);
 }
-let preference='auto',keyEnabled=false,returnFocus=null;
+let preference='auto',returnFocus=null;
 try{
  const saved=localStorage.getItem('language');
  if(['auto','en','zh-CN'].includes(saved))preference=saved;
@@ -259,7 +277,7 @@ $('language').onchange=()=>{
  const choice=$('language').value;
  try{localStorage.setItem('language',choice);}
  catch{$('language').value=preference;notice('saveFailed');return;}
- preference=choice;language();notice('');
+ preference=choice;language();notice('');if(desktop)readPreferences();
  const scroll=$('results').scrollTop;
  if(items.length){
   const keep=ids[selected]??-1;
@@ -271,7 +289,7 @@ function openSettings(){
  if(document.querySelector('dialog[open]'))return;
  closeMenu(true);
  returnFocus=document.activeElement;
- notice('');$('settings').showModal();
+ notice('');$('settings').showModal();$('preferenceList').scrollTop=0;if(desktop)readPreferences();
 }
 $('settingsButton').onclick=openSettings;
 $('settings').onclose=()=>{
@@ -279,20 +297,58 @@ $('settings').onclose=()=>{
  else window.focusQuery();
  returnFocus=null;
 };
-$('keys').onchange=async()=>{
- const box=$('keys');
- box.disabled=true;
- try{
-  keyEnabled=await invoke('shortcut',{on:box.checked});
-  notice(keyEnabled?'on':'off');
- }catch(e){notice(e==='conflict'?'conflict':'error');}
- finally{
-  box.checked=keyEnabled;box.disabled=false;
-  if($('settings').open)box.focus();
-  else if($('prefStatus').textContent)status($('prefStatus').textContent);
+const desktop=navigator.userAgent.includes('Windows');
+let options=null,updating=false,readId=0;
+$('winPrefs').hidden=!desktop;
+const actions={keys:'shortcut',rememberKey:'remember',background:'background',login:'login'};
+function displayOptions(){
+ const config=options??{};
+ for(const [id,action] of Object.entries(actions)){
+   const field=$(id);
+   field.checked=!!config[action];
+   field.disabled=!options||updating;
  }
+ $('rememberKey').disabled||=!config.remember&&!config.shortcut;
+ $('login').disabled||=!!config.loginError||(!config.login&&(!config.background||config.blocked));
+ const reason=config.loginError||(config.blocked?'loginBlocked':config.login?'disableLogin':null);
+ $('loginNote').textContent=reason?tr(reason):'';
+ if(config.error||config.remember&&!config.shortcut&&!$('prefStatus').textContent)notice(config.error||'conflict');
+}
+const behavior=(action,on=false)=>invoke('behavior',{action,on,zh:!lang});
+async function readPreferences(){
+ if(updating||!window.__TAURI__)return;
+ const id=++readId;
+ try{
+  const current=await behavior('read');
+  if(id!==readId)return;
+  options=current;displayOptions();
+ }catch{if(id===readId){options=null;displayOptions();notice('error');}}
+}
+for(const [id,action] of Object.entries(actions)){
+ $(id).onchange=async()=>{
+  if(updating||!options){displayOptions();return;}
+  const on=$(id).checked;
+  ++readId;updating=true;notice('');
+  displayOptions();
+  try{
+   options=await behavior(action,on);
+   if(action==='shortcut')notice(on?'on':'off');
+   if(action==='background')notice(on?'backgroundOn':'backgroundOff');
+  }catch(e){
+   try{options=await behavior('read');}catch{/* Keep the last confirmed values. */}
+   notice(Object.hasOwn(strings,e)?e:'saveFailed');
+  }
+  finally{
+   updating=false;displayOptions();
+   if($('settings').open)$(id).focus();
+   else if($('prefStatus').textContent)status($('prefStatus').textContent);
+  }
+ };
+}
+$('pause').onclick=async()=>{
+ if(scope?.paused){await load(false);return;}
+ try{await behavior('pause');}catch{status(tr('error'));}
 };
-$('shortcutRow').hidden=$('shortcutHint').hidden=!navigator.userAgent.includes('Windows');
 function confirmRemoval(){
  if(document.querySelector('dialog[open]'))return;
  $('removeScope').returnValue='';$('removeScope').showModal();
@@ -375,4 +431,42 @@ window.focusQuery=()=>{
  if(scope&&!loading){$('text').focus();$('text').select();}
  else if(!loading)$('choose').focus();
 };
-language();if(window.__TAURI__)load(false,{restore:true});else render();
+window.wakeSearch=(settings,resume,edit)=>{
+ if(resume&&scope?.paused)load(false);
+ if(edit&&scope&&!loading&&!document.querySelector('dialog[open]')){
+   const search=$('text');
+   if(search.value!==edit.text){search.value=edit.text;render();}
+   search.focus();search.setSelectionRange(edit.start,edit.end);
+   if(settings)openSettings();
+ }else if(settings)openSettings();else window.focusQuery();
+};
+window.saveForTray=()=>{
+ closeMenu(false);
+ const draft={text:$('text').value,kind:$('kind').value,ext:$('ext').value,mode};
+ invoke('preserve',{draft}).catch(()=>{});
+};
+async function initialize(){
+ language();displayOptions();
+ if(!window.__TAURI__){render();return;}
+ if(!desktop){await load(false,{restore:true});return;}
+ try{
+  const data=await invoke('attach',{zh:!lang});
+  options=data.options;displayOptions();
+  scope=data.scope;seq=data.seq;
+  if(scope&&data.last){
+    const d=data.last;
+    $('text').value=d.text;$('ext').value=d.ext;$('kind').value=d.kind;
+    for(const b of document.querySelectorAll('[data-mode]')){
+      b.setAttribute('aria-pressed',b.dataset.mode===d.mode);
+      if(b.dataset.mode===d.mode)mode=d.mode;
+    }
+  }
+  if(data.first&&!scope)await load(false,{restore:true});else render();
+  if(options.error)status(tr(options.error));
+ }catch{
+  view('fail','error');
+ }finally{
+  await invoke('ready').catch(()=>{});
+ }
+}
+initialize();

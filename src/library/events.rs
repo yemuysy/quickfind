@@ -290,12 +290,15 @@ impl Feed {
         Some(batch.paths.into_iter().map(|((i, _), p)| (i, p)).collect())
     }
 }
-pub struct Subscription(Arc<OwnedHandle>);
+pub struct Subscription(Arc<OwnedHandle>, Option<std::thread::JoinHandle<()>>);
 impl Drop for Subscription {
     fn drop(&mut self) {
         // SAFETY: the listener owns a second reference until it cancels outstanding reads.
         unsafe {
             SetEvent(self.0.as_raw_handle());
+        }
+        if let Some(worker) = self.1.take() {
+            let _ = worker.join();
         }
     }
 }
@@ -352,17 +355,18 @@ pub fn subscribe(roots: &[super::Root]) -> io::Result<(Subscription, Feed)> {
         return Err(io::Error::last_os_error());
     }
     let stop = Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
-    let subscription = Subscription(stop.clone());
+    let cancel = stop.clone();
     let (tx, rx) = sync_channel(1);
     let (ready, started) = sync_channel(1);
     let pending = Arc::new(Mutex::new(Pending::default()));
     let queue = pending.clone();
     let roots = roots.to_vec();
-    std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .name("quickfind-changes".into())
         .spawn(move || {
             let _ = run(roots, stop, tx, ready, queue);
         })?;
+    let subscription = Subscription(cancel, Some(worker));
     started.recv().map_err(|_| io::ErrorKind::NotConnected)?;
     Ok((subscription, Feed { rx, pending }))
 }

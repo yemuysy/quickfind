@@ -12,7 +12,7 @@
     check(document.querySelector('header').scrollWidth<=innerWidth,'header');
  };
  try{
-  await wait(()=>!loading);
+  await wait(()=>currentView&&!loading);
   check($('choose').offsetWidth>0,'empty');
   const latencies=[];
   for(const l of ['zh-CN','en']){

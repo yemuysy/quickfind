@@ -65,23 +65,43 @@ footer:has(#parent:not([hidden])) #status{flex:1 0 100%;white-space:normal}
 #settingsButton{gap:6px;color:var(--fg);flex:none;padding-inline:5px}
 #settingsButton:hover{background:var(--ctl)}
 #settingsButton svg{color:var(--sub);width:17px;height:17px}
-#settings{width:min(450px,94vw);max-height:93vh;background:var(--soft);overflow:auto}
+#settings{width:min(460px,94vw);max-height:94vh;padding:0;background:var(--soft);overflow:hidden}
+#settings form{max-height:calc(94vh - 2px);display:flex;flex-direction:column}
+#settings h2{padding:20px 24px 0}
+#preferenceList{overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:8px;padding:5px 24px}
+#settings .prefFooter{flex:none;align-items:center;padding:12px 24px 18px;gap:14px}
+#settings #done{flex:none}
+#settings #prefStatus{flex:1;margin:0;overflow:auto;max-height:20vh}
+#settings #loginNote{margin-bottom:4px}
 #settings h2{margin-bottom:18px}
-#settings .pref{align-items:center;justify-content:space-between;padding:12px 14px;background:var(--ctl);border-radius:10px 10px 0 0;border:1px solid var(--line)}
-#settings #shortcutRow{border-radius:0 0 10px 10px;border-top:0}
+#settings .pref{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--ctl);border-radius:10px 10px 0 0;border:1px solid var(--line)}
+#settings h3{font-size:13px;color:var(--sub);font-weight:600;margin:15px 2px 7px}
+#settings #preferenceList>.pref{border-radius:10px}
+#settings .pref.end{border-radius:0 0 10px 10px;border-top:0}
+#settings #loginNote{color:var(--fg)}
+#settings #loginNote:empty{display:none}
+#settings .pref label{flex:1;cursor:pointer;min-width:0}
+#settings .pref:has(:disabled) label{color:var(--sub)}
+@media(max-width:700px){#scope{display:none}header>.quiet{padding-inline:5px}}
+@media(max-height:605px){
+ #settings h2{padding:14px 18px 10px;border-bottom:1px solid var(--line);margin:0}
+ #preferenceList{padding:12px 18px}
+ #settings .prefFooter{padding:10px 18px;border-top:1px solid var(--line)}
+ #settings .pref{padding:9px 12px}
+}
+
 #settings .pref:has(+[hidden]){border-radius:10px}
 #settings label{font-weight:500}
 #settings #language{min-width:min(132px,39vw);max-width:none}
-#keys{appearance:none;position:relative;width:36px;height:22px;border-radius:12px;background:#777d87;flex:none;margin:0;cursor:pointer}
-#keys:checked{background:var(--button)}
-#keys::after{content:"";position:absolute;background:white;width:18px;height:18px;left:2px;top:2px;border-radius:50%;box-shadow:0 1px 3px #0003}
-#keys:checked::after{left:16px}
-#keys:disabled{opacity:.5}
+#settings [role=switch]{appearance:none;position:relative;width:36px;height:22px;border-radius:12px;background:#777d87;flex:none;margin:0;cursor:pointer}
+#settings [role=switch]:checked{background:var(--button)}
+#settings [role=switch]::after{content:"";position:absolute;background:white;width:18px;height:18px;left:2px;top:2px;border-radius:50%;box-shadow:0 1px 3px #0003}
+#settings [role=switch]:checked::after{left:16px}
+#settings [role=switch]:disabled{opacity:.5}
 #settings p{font-size:13px;line-height:1.5;margin:9px 4px 14px}
 #settings #prefStatus{color:var(--fg)}
 #settings #prefStatus:empty{display:none}
 .destructive{color:#fff;background:#bf2722}
 .destructive:hover:enabled{background:#981b18}
-@media(forced-colors:active){#keys{appearance:auto}#keys::after{display:none}}
+@media(forced-colors:active){#settings [role=switch]{appearance:auto}#settings [role=switch]::after{display:none}}
 @media(max-width:660px){footer:has(#pages:not([hidden])){flex-wrap:wrap}footer:has(#pages:not([hidden])) #status{order:9;flex-basis:100%}}
-@media(max-height:465px){#settings{padding:15px}#settings h2{margin-bottom:10px}#settings .pref{padding:9px 12px}}

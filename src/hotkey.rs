@@ -1,8 +1,8 @@
 // One unprivileged thread owns the registration and waits for a shortcut or stop event.
-// No registration at startup. The registration ends with this process.
+// Register at startup only with an explicit remembered preference.
 use quickfind::R;
 use std::sync::Mutex;
-use tauri::WebviewWindow;
+use tauri::AppHandle;
 #[derive(Default)]
 pub struct Keys(Mutex<Option<Binding>>);
 #[cfg(windows)]
@@ -25,7 +25,7 @@ mod native {
         worker: Option<JoinHandle<()>>,
     }
     impl Binding {
-        pub fn new(win: WebviewWindow) -> R<Self> {
+        pub fn new(win: AppHandle) -> R<Self> {
             // SAFETY: unnamed, manual-reset event. The worker and any pending
             // UI callbacks share ownership so a stale wake cannot affect a new binding.
             let event = unsafe { CreateEventW(null(), 1, 0, null()) };
@@ -86,10 +86,7 @@ mod native {
                                         if pending.upgrade().is_none() {
                                             return;
                                         }
-                                        let _ = w.unminimize();
-                                        let _ = w.show();
-                                        let _ = w.set_focus();
-                                        let _ = w.eval("window.focusQuery?.()");
+                                        crate::resident::shortcut(&w);
                                     })
                                     .is_err()
                                 {
@@ -130,28 +127,29 @@ mod native {
 use native::Binding;
 #[cfg(not(windows))]
 struct Binding;
-#[tauri::command]
-pub fn shortcut(window: WebviewWindow, keys: tauri::State<'_, Keys>, on: bool) -> R<bool> {
-    if window.label() != "main" {
-        return Err("error");
+impl Keys {
+    pub fn active(&self) -> bool {
+        self.0.lock().is_ok_and(|v| v.is_some())
     }
-    #[cfg(windows)]
-    {
-        let mut hold = keys.0.lock().map_err(|_| "error")?;
-        if on && hold.is_none() {
-            *hold = Some(Binding::new(window)?);
-        }
-        if !on {
-            if let Some(b) = hold.as_mut() {
-                b.stop()?;
+    pub fn set(&self, app: &AppHandle, on: bool) -> R<()> {
+        #[cfg(windows)]
+        {
+            let mut hold = self.0.lock().map_err(|_| "error")?;
+            if on && hold.is_none() {
+                *hold = Some(Binding::new(app.clone())?);
             }
-            *hold = None;
+            if !on {
+                if let Some(binding) = hold.as_mut() {
+                    binding.stop()?;
+                }
+                *hold = None;
+            }
+            Ok(())
         }
-        Ok(hold.is_some())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (&keys.0, on);
-        Err("error")
+        #[cfg(not(windows))]
+        {
+            let _ = (on, app);
+            Err("error")
+        }
     }
 }

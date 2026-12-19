@@ -19,7 +19,12 @@ Search files and folders on Windows by name, Chinese pinyin or initials. Combine
 
 ## Settings
 
-Choose **Settings…** in the lower left or press **Ctrl + ,**. The language initially follows Windows. Changes take effect immediately and are remembered. The optional **Ctrl + Alt + Space** shortcut is off by default and lasts for this session. If it is taken, the search window still works. Minimizing keeps the window, index and monitoring active. Closing quits and releases the shortcut. No login item or background service is installed.
+Choose **Settings…** in the lower left or press **Ctrl + ,**. The language initially follows Windows. Search, filters, scope, pause and index removal stay in the main window.
+
+- **Shortcut**. Turn on **Ctrl + Alt + Space** to wake a running copy. With an index available after the main window has been released, you can start typing in a Windows edit field while the results view loads. The shortcut lasts for this session unless you select **Keep enabled on next launch**. If the key is taken, open the window manually.
+- **Keep running in the tray on close** is off by default. Enable it to keep the index and folder monitoring in memory. The view is released after about ten idle seconds, waiting for an active load to finish. Reopening reuses your index and search. The query stays in the running process only. Open Search, pause live updates or quit from the tray. Pausing keeps the previous results searchable. Resuming rechecks selected locations.
+- **Start at login** is off by default and requires tray mode. Enable it separately for the current Windows account. A login launch hides the main window and restores only a previously saved index. Windows can block startup from system settings. Turn off login before disabling tray mode. Quitting stops monitoring and releases the shortcut while retaining preferences.
+- Before moving or removing this portable app, turn off login, remove the saved index if desired, then quit. Background and shortcut preferences live in `%LOCALAPPDATA%\QuickFind\background-v1.json`. Updates keep your choices.
 
 ![QuickFind Settings](docs/screenshots/settings-en.png)
 
@@ -27,7 +32,7 @@ Choose **Settings…** in the lower left or press **Ctrl + ,**. The language ini
 
 - Search matches names. Paths provide context. File types come from extensions. QuickFind does not read file contents. It skips hidden, system, offline, inaccessible and reparse entries, network paths and unsupported names. The skipped count can represent an entire subtree.
 - Initial scan limits include 4 million entries, 160 MiB of name data, 750,000 directory paths, 96 MiB of directory text and a depth limit. These are safeguards, not memory or speed guarantees. Choose a smaller scope if coverage is limited. Some alternate pronunciations may be omitted.
-- The Windows test fixture covers live changes and snapshot recovery. Full-drive coverage, physical shortcut activation, Explorer selection and like-for-like performance against Everything still need verification. Keep your existing search tool until it meets your needs. Screenshots use synthetic data.
+- The Windows test fixture covers live changes and snapshot recovery. Full-drive coverage, real login, physical shortcut activation, IME handoff, Explorer selection and like-for-like performance against Everything still need verification. Keep your existing search tool until it meets your needs. Screenshots use synthetic data.
 
 ## Build and checks
 
@@ -36,6 +41,7 @@ Use a Windows x64 Rust MSVC toolchain, Visual Studio C++ build tools, WebView2 R
 ```sh
 node tests/strings.cjs
 cargo test --locked --workspace --release --lib
+cargo test --locked --release --bin QuickFind
 cargo build --locked --release --bin QuickFind
 ```
 

@@ -1,6 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(windows)]
+mod entry;
 mod hotkey;
 mod instance;
+#[cfg(windows)]
+mod login;
+#[cfg(windows)]
+mod resident;
 mod shell;
 use quickfind::library::actions::{Action, Results, Selection};
 use quickfind::{
@@ -16,7 +22,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Manager, WebviewWindow};
 type Shared = Arc<App>;
 type Catalog = Arc<RwLock<Library>>;
 
@@ -30,12 +36,14 @@ struct Session {
     saved: bool,
     checking: bool,
     watching: bool,
+    paused: bool,
 }
 #[derive(Default)]
 struct App {
     session: Mutex<Session>,
     current: AtomicU64,
     build: Mutex<()>,
+    loading: AtomicU64,
 }
 impl App {
     fn lock(&self) -> R<std::sync::MutexGuard<'_, Session>> {
@@ -62,6 +70,7 @@ struct Scope {
     saved: bool,
     checking: bool,
     watching: bool,
+    paused: bool,
 }
 fn state(s: &Session) -> R<Scope> {
     let db = s
@@ -83,9 +92,18 @@ fn state(s: &Session) -> R<Scope> {
         saved: s.saved,
         checking: s.checking,
         watching: s.watching,
+        paused: s.paused,
     })
 }
-fn publish(w: &WebviewWindow, app: &App, gen: u64) -> R<()> {
+fn notify(w: &AppHandle, script: String) {
+    if let Some(view) = w.get_webview_window("main") {
+        let _ = view.eval(script);
+    }
+}
+fn publish(w: &AppHandle, app: &App, gen: u64) -> R<()> {
+    let Some(view) = w.get_webview_window("main") else {
+        return Ok(());
+    };
     let scope = {
         let s = app.lock()?;
         if s.generation != gen {
@@ -93,29 +111,32 @@ fn publish(w: &WebviewWindow, app: &App, gen: u64) -> R<()> {
         }
         state(&s)?
     };
-    let _ = w.eval(format!(
+    let _ = view.eval(format!(
         "window.quickUpdate?.({})",
         serde_json::json!(scope)
     ));
     Ok(())
 }
-fn scan(app: &App, window: &WebviewWindow, gen: u64, roots: Vec<Root>) -> R<Library> {
+fn scan(app: &App, window: &AppHandle, gen: u64, roots: Vec<Root>) -> R<Library> {
     let mut last = Instant::now();
     Library::scan(
         roots,
         || app.stopped(gen),
         |stats| {
             if last.elapsed() >= Duration::from_millis(250) {
-                let _ = window.eval(format!(
-                    "window.quickProgress?.({gen},{},{})",
-                    stats.files, stats.folders
-                ));
+                notify(
+                    window,
+                    format!(
+                        "window.quickProgress?.({gen},{},{})",
+                        stats.files, stats.folders
+                    ),
+                );
                 last = Instant::now();
             }
         },
     )
 }
-fn refresh(app: &Shared, w: &WebviewWindow, gen: u64) -> R<()> {
+fn refresh(app: &Shared, w: &AppHandle, gen: u64) -> R<()> {
     let roots = {
         let mut s = app.lock()?;
         if s.generation != gen {
@@ -130,6 +151,8 @@ fn refresh(app: &Shared, w: &WebviewWindow, gen: u64) -> R<()> {
             .map_err(|_| "error")?;
         db.roots.clone()
     };
+    #[cfg(windows)]
+    resident::captions(w);
     publish(w, app, gen)?;
     let _build = app.build.lock().map_err(|_| "error")?;
     let db = scan(app, w, gen, roots)?;
@@ -154,16 +177,21 @@ fn refresh(app: &Shared, w: &WebviewWindow, gen: u64) -> R<()> {
         s.checking = false;
         s.last_page = None;
     }
+    #[cfg(windows)]
+    resident::captions(w);
     publish(w, app, gen)
 }
 #[cfg(windows)]
-fn consume(app: &Shared, w: &WebviewWindow, gen: u64, feed: library::events::Feed) -> R<()> {
+fn consume(app: &Shared, w: &AppHandle, gen: u64, feed: library::events::Feed) -> R<()> {
     let mut losses = 0;
     while feed.wait() {
         if app.stopped(gen) {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(85));
+        if app.lock()?.paused {
+            return Ok(());
+        }
         let batch = feed.take();
         let mut rebuild = batch.is_none();
         let paths = batch.unwrap_or_default();
@@ -210,7 +238,11 @@ fn consume(app: &Shared, w: &WebviewWindow, gen: u64, feed: library::events::Fee
             publish(w, app, gen)?;
         }
     }
-    Err("watch")
+    if app.lock()?.paused {
+        Ok(())
+    } else {
+        Err("watch")
+    }
 }
 #[tauri::command]
 fn volumes() -> Vec<String> {
@@ -229,6 +261,9 @@ async fn load(
     let app = Arc::clone(app.inner());
     app.begin(request)?;
     let owner = app.clone();
+    let window = window.app_handle().clone();
+    let menu_app = window.clone();
+    owner.loading.fetch_add(1, Ordering::AcqRel);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let store = Storage::user()?;
         let cached = if restore == Some(true) {
@@ -358,10 +393,12 @@ async fn load(
                             s.last_page = None;
                         }
                     }
+                    #[cfg(windows)]
+                    resident::captions(&window);
                     if reason == "watch" {
                         let _ = publish(&window, &app, request);
                     } else {
-                        let _ = window.eval(format!("window.quickLost?.({request})"));
+                        notify(&window, format!("window.quickLost?.({request})"));
                     }
                 }
             })
@@ -378,10 +415,19 @@ async fn load(
             }
         }
     }
+    owner.loading.fetch_sub(1, Ordering::AcqRel);
+    #[cfg(windows)]
+    resident::captions(&menu_app);
     result
 }
 #[tauri::command]
-fn clear(app: tauri::State<'_, Shared>, request: u64, forget: bool, cancel: Option<bool>) -> R<()> {
+fn clear(
+    handle: AppHandle,
+    app: tauri::State<'_, Shared>,
+    request: u64,
+    forget: bool,
+    cancel: Option<bool>,
+) -> R<()> {
     app.begin(request)?;
     let mut s = app.lock()?;
     if app.stale(request) {
@@ -393,6 +439,11 @@ fn clear(app: tauri::State<'_, Shared>, request: u64, forget: bool, cancel: Opti
         if cancel != Some(true) {
             Storage::user()?.clear()?;
         }
+    }
+    drop(s);
+    #[cfg(windows)]
+    if forget {
+        resident::forget(&handle);
     }
     Ok(())
 }
@@ -508,15 +559,53 @@ fn close_search(window: WebviewWindow) -> R<()> {
 }
 fn main() {
     #[cfg(windows)]
-    let Some(signal) = instance::acquire().expect("无法创建启动事件 / Cannot create startup event") else {
+    let login = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--login"));
+    #[cfg(windows)]
+    if login && !resident::approved_login() {
+        return;
+    }
+    #[cfg(windows)]
+    let Some(signal) =
+        instance::acquire(!login).expect("无法创建启动事件 / Cannot create startup event")
+    else {
         return;
     };
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    {
+        let first = &mut context.config_mut().app.windows[0];
+        first.create = false;
+        if login {
+            first.visible = false;
+            first.focus = false;
+        }
+    }
     let builder = tauri::Builder::default();
     #[cfg(windows)]
-    let builder = builder.setup(move |app| {
-        instance::listen(app, signal)?;
-        Ok(())
-    });
+    let builder = builder
+        .setup(move |app| {
+            if resident::setup(app, login).is_err() {
+                app.handle().exit(1);
+                return Ok(());
+            }
+            // Install session state before the first page can call attach.
+            tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+            instance::listen(app, signal)?;
+            Ok(())
+        })
+        .on_window_event(|w, event| {
+            if w.label() == "main" {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    resident::destroyed(w.app_handle());
+                }
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if resident::close(w) {
+                        api.prevent_close();
+                    }
+                }
+            }
+        });
     builder
         .manage(Arc::new(App::default()))
         .manage(hotkey::Keys::default())
@@ -527,8 +616,26 @@ fn main() {
             search,
             result_action,
             close_search,
-            hotkey::shortcut
+            #[cfg(windows)]
+            resident::behavior,
+            #[cfg(windows)]
+            resident::attach,
+            #[cfg(windows)]
+            resident::preserve,
+            #[cfg(windows)]
+            resident::ready
         ])
-        .run(tauri::generate_context!())
-        .expect("QuickFind 启动失败 / QuickFind could not start");
+        .build(context)
+        .expect("QuickFind 启动失败 / QuickFind could not start")
+        .run(|_app, _event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = _event
+            {
+                if resident::active(_app) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

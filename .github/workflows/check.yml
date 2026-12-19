@@ -22,6 +22,7 @@ jobs:
       - run: node tests/strings.cjs
       - run: cargo fmt --all --check
       - run: cargo test --locked --workspace --release --lib
+      - run: cargo test --locked --release --bin QuickFind
       - run: cargo build --locked --release --bin QuickFind
       - shell: pwsh
         run: |
@@ -60,4 +61,4 @@ jobs:
           set -eu
           gh run download "$GITHUB_RUN_ID" -n QuickFind-windows-x64
           sha256sum --check SHA256SUMS.txt
-          gh release create "$TAG" --verify-tag --title "QuickFind $TAG" --notes "双击或按 Enter 打开，Ctrl+Enter 定位，右键复制路径。左下角新增设置。 · Open with Enter or a double-click, locate with Ctrl+Enter, copy paths from the context menu and find Settings in the lower left." "QuickFind-$TAG-windows-x64.zip" SHA256SUMS.txt
+          gh release create "$TAG" --verify-tag --title "QuickFind $TAG" --notes "可选关窗留托盘、记住搜索快捷键和登录启动，均默认关闭。支持暂停和恢复索引更新。 · Optional tray mode, remembered shortcut and login launch are off by default. Pause and resume live indexing." "QuickFind-$TAG-windows-x64.zip" SHA256SUMS.txt
