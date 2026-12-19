@@ -2170,11 +2170,13 @@ dependencies = [
 name = "quickfind"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "quickfind-ranking",
  "quickfind-search",
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tempfile",

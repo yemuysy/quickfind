@@ -22,12 +22,13 @@ quickfind-search={path="crates/search"}
 quickfind-ranking={path="crates/ranking"}
 serde={version="1",features=["derive"]}
 serde_json="1"
+sha2="0.11"
+dirs="7"
+tempfile="3"
 tauri={version="2.13.1",features=["custom-protocol"],optional=true}
 rfd={version="0.18",default-features=false,features=["gtk3"],optional=true}
 [target.'cfg(windows)'.dependencies]
-windows-sys={version="0.61.2",features=["Win32_Foundation","Win32_Storage_FileSystem","Win32_System_Threading","Win32_Security","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging"]}
-[dev-dependencies]
-tempfile="3"
+windows-sys={version="0.61.2",features=["Win32_Foundation","Win32_Storage_FileSystem","Win32_System_Threading","Win32_System_IO","Win32_Security","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging"]}
 [build-dependencies]
 tauri-build={version="2",optional=true}
 [profile.release]

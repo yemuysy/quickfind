@@ -16,7 +16,7 @@ for(const language of ['zh-CN','en']){
  const rows=zh?['品牌设计/春季发布会/发布会流程.pdf','产品/开发计划/发布前检查表.xlsx','产品/设计文稿/发布说明.md','设计/图标/发布样式指南.pdf','摄影/发布会/发布会分镜.docx','运营/春季/新品发布日历.xlsx','运营/春季/新品发布海报文案.docx']:['Brand/Studio/Launch brief.pdf','Community/Launch checklist.md','Design/Launch day signage.pdf','Design/Presentations/Launch deck.pptx','Marketing/Spring/Launch schedule.xlsx','Product/Launch notes.md','Studio/Launch storyboard.pdf'];
  const data={rows,language,query:zh?'发布':'launch',folder:zh?'工作资料':'Workspace'};
  const script='const demo='+JSON.stringify(data)+';\n'+
-  "$('language').value=demo.language;language();scope={folder:demo.folder,stats:{files:1000}};"+
+  "$('language').value=demo.language;language();scope={folder:demo.folder,watching:true,saved:true,stats:{files:1000,folders:120}};"+
   "$('kind').value='document';$('text').value=demo.query;items=demo.rows;total=items.length;paint();";
  fs.writeFileSync(path.join(dir,'example.js'),script);
  fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('</head>','<script defer src="example.js"></script></head>'));

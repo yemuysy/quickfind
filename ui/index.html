@@ -8,6 +8,7 @@
 <img src="logo.svg" width="27" alt=""><strong>QuickFind</strong>
 <div id="scope" hidden><span id="folder" dir="auto"></span></div>
 <div class="space"></div>
+<button class="quiet" id="changeDrive" data-t="drives" hidden></button>
 <button class="quiet" id="replace" data-t="replace" hidden></button>
 <button id="refresh" hidden data-label="refresh"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.5 6M20 4v6h-6"/></svg></button>
 <button id="clear" hidden data-label="clear"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -27,7 +28,12 @@
 <section id="empty">
 <svg class="hero" width="72" height="64" viewBox="0 0 72 64" aria-hidden="true"><path d="M7 48V16a6 6 0 0 1 6-6h14l7 8h23a6 6 0 0 1 6 6v6M7 26h55M7 28v18a6 6 0 0 0 6 6h20"/><circle cx="48" cy="43" r="12"/><path d="M57 52l8 8"/></svg>
 <h1 id="headline"></h1><p id="hint"></p>
-<button class="primary" id="choose" data-t="choose"></button>
+<div id="choices">
+<button class="primary" id="drive" data-t="drives"></button>
+<button id="choose" data-t="choose"></button>
+</div>
+<label id="saveBox"><input type="checkbox" id="saveFolder"><span data-t="cache"></span></label>
+<button id="forget" data-t="remove" hidden></button>
 <button id="stop" data-t="stop" hidden></button>
 </section>
 <div id="results" role="listbox" tabindex="0" data-label="results" hidden></div>
@@ -37,4 +43,12 @@
 <button class="primary" id="show" data-t="show" hidden></button>
 </footer>
 <dialog id="keySheet"><form method="dialog"><h2 data-t="shortcut"></h2><p data-t="explain"></p><div><button value="cancel" data-t="stop" autofocus></button><button value="agree" class="primary" data-t="enable"></button></div></form></dialog>
+<dialog id="driveSheet" aria-labelledby="driveTitle"><form method="dialog">
+<h2 id="driveTitle" data-t="drives"></h2><p data-t="driveHint"></p>
+<div id="options" role="group" aria-labelledby="driveTitle"></div>
+<p id="noDrives" data-t="noDrives" hidden></p>
+<label id="saveDrives"><input type="checkbox" id="remember"><span data-t="cache"></span></label>
+<p id="cacheHint" data-t="cacheHint"></p>
+<div class="actions"><button value="cancel" data-t="stop" autofocus></button><button id="begin" value="index" class="primary" data-t="begin" disabled></button></div>
+</form></dialog>
 </body></html>

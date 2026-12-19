@@ -27,6 +27,7 @@ pub struct Query {
 pub enum Kind {
     #[default]
     All,
+    Folder,
     Document,
     Picture,
     Video,
@@ -39,7 +40,7 @@ pub enum Kind {
 impl Kind {
     pub fn matches(self, leaf: &str) -> bool {
         use Kind::*;
-        if self == All {
+        if matches!(self, All | Folder) {
             return true;
         }
         let ext = leaf.rsplit_once('.').map_or("", |(_, e)| e);
@@ -203,6 +204,48 @@ impl Index {
         self.delta
             .get(k)
             .map_or_else(|| self.in_base(k), Option::is_some)
+    }
+    /// Cursor over current rows, without allocating a full sorted copy.
+    pub fn current_rows(&self) -> impl Iterator<Item = &str> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|id| !self.delta.contains_key(self.path(*id)))
+            .map(|id| self.original(id))
+            .chain(self.delta.values().flatten().map(|e| e.original.as_str()))
+    }
+    pub fn children(&self, directory: &str) -> Vec<String> {
+        let prefix = fold(directory) + "/";
+        let first = self
+            .order
+            .partition_point(|id| self.path(*id) < prefix.as_str());
+        self.order[first..]
+            .iter()
+            .copied()
+            .take_while(|id| self.path(*id).starts_with(&prefix))
+            .filter(|id| !self.delta.contains_key(self.path(*id)))
+            .map(|id| self.original(id).to_owned())
+            .chain(
+                self.delta
+                    .range(prefix.clone()..)
+                    .take_while(|(k, _)| k.starts_with(&prefix))
+                    .filter_map(|(_, v)| v.as_ref().map(|e| e.original.clone())),
+            )
+            .collect()
+    }
+    pub fn original_for(&self, path: &str) -> Option<&str> {
+        let k = key(path).ok()?;
+        if let Some(extra) = self.delta.get(&k) {
+            return extra.as_ref().map(|v| v.original.as_str());
+        }
+        let n = self
+            .order
+            .binary_search_by(|id| self.path(*id).cmp(&k))
+            .ok()?;
+        Some(self.original(self.order[n]))
+    }
+    pub fn contains_path(&self, path: &str) -> bool {
+        key(path).is_ok_and(|k| self.exists(&k))
     }
     pub fn change(&mut self, before: Option<&str>, after: Option<&str>) -> Result<(), String> {
         let old = before.map(key).transpose()?;
