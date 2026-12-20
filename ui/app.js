@@ -264,6 +264,19 @@ function paint(keep){
  else{actionState();status(tr('changed'));}
 }
 
+// Compare bounded result pages without serializing paths into temporary JSON
+// strings on every live-index refresh. Avoiding those copies keeps resident
+// refreshes cheap while preserving exact row and folder comparisons.
+function sameList(a,b){
+ if(a===b)return true;
+ if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+ for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+ return true;
+}
+function samePage(r){
+ return items.length>0&&sameList(ids,r.ids)&&sameList(items,r.rows)&&sameList(folders,r.folders);
+}
+
 function render(offset=0,live=false,fromNative=false){
  // A page refresh can finish after compositionstart. Leave the list alone
  // until compositionend requests page one with the newly committed text.
@@ -284,7 +297,7 @@ function render(offset=0,live=false,fromNative=false){
      const r=await invoke('search',{request:n,generation:scope.generation,text,filter:[extension,$("kind").value],start,mode});
      if(n!==seq||composing)return;
      if(!r.rows.length&&offset>0&&live){render();return;}
-     if(live&&items.length&&JSON.stringify(ids)===JSON.stringify(r.ids)&&JSON.stringify(items)===JSON.stringify(r.rows)&&JSON.stringify(folders)===JSON.stringify(r.folders)){
+     if(live&&samePage(r)){
        total=r.total;pageRequest=n;view('matches');actionState();return;
      }
      reset();ids=r.ids;items=r.rows;folders=r.folders;total=r.total;pageRequest=n;
