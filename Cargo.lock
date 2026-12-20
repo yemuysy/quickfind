@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "quickfind"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dirs",
  "quickfind-ranking",
