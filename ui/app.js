@@ -496,7 +496,11 @@ window.wakeSearch=(settings,resume,edit)=>{
 };
 window.saveForTray=()=>{
  closeMenu(false);
- const draft={text:$('text').value,kind:$('kind').value,ext:$('ext').value,mode};
+ const input=$('text');
+ const draft={
+  text:input.value,kind:$('kind').value,ext:$('ext').value,mode,
+  start:input.selectionStart??0,end:input.selectionEnd??input.value.length,
+ };
  invoke('preserve',{draft}).catch(()=>{});
 };
 async function initialize(){
@@ -510,6 +514,10 @@ async function initialize(){
   if(scope&&data.last){
     const d=data.last;
     $('text').value=d.text;$('ext').value=d.ext;$('kind').value=d.kind;
+    const units=d.text.length;
+    const start=Math.max(0,Math.min(Number.isInteger(d.start)?d.start:0,units));
+    const end=Math.max(start,Math.min(Number.isInteger(d.end)?d.end:units,units));
+    $('text').setSelectionRange(start,end);
     for(const b of document.querySelectorAll('[data-mode]')){
       b.setAttribute('aria-pressed',b.dataset.mode===d.mode);
       if(b.dataset.mode===d.mode)mode=d.mode;

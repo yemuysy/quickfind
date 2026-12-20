@@ -442,15 +442,26 @@ pub struct Draft {
     ext: String,
     kind: String,
     mode: String,
+    #[serde(default)]
+    start: u32,
+    #[serde(default)]
+    end: u32,
 }
+fn valid_draft(draft: &Draft) -> bool {
+    let text_units = draft.text.encode_utf16().count();
+    draft.text.len() <= 880
+        && draft.ext.len() <= 96
+        && draft.mode.len() <= 16
+        && draft.kind.len() <= 24
+        && draft.start <= draft.end
+        && usize::try_from(draft.end)
+            .ok()
+            .is_some_and(|end| end <= text_units)
+}
+
 #[tauri::command]
 pub fn preserve(window: WebviewWindow, draft: Draft) -> R<()> {
-    if window.label() != "main"
-        || draft.text.len() > 880
-        || draft.ext.len() > 96
-        || draft.mode.len() > 16
-        || draft.kind.len() > 24
-    {
+    if window.label() != "main" || !valid_draft(&draft) {
         return Err(ERR);
     }
     let rt = window.state::<Runtime>();
@@ -697,6 +708,34 @@ fn schedule(w: &WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn draft_selection_is_bounded_in_utf16_units() {
+        let mut draft = Draft {
+            text: "字𠀀x".into(),
+            ext: String::new(),
+            kind: "all".into(),
+            mode: "literal".into(),
+            start: 1,
+            end: 3,
+        };
+        assert!(valid_draft(&draft));
+        draft.end = 4;
+        assert!(valid_draft(&draft));
+        draft.end = 5;
+        assert!(!valid_draft(&draft));
+        draft.start = 5;
+        assert!(!valid_draft(&draft));
+    }
+
+    #[test]
+    fn old_draft_without_selection_defaults_to_zero() {
+        let draft: Draft =
+            serde_json::from_str(r#"{"text":"abc","ext":"","kind":"all","mode":"literal"}"#)
+                .unwrap();
+        assert_eq!((draft.start, draft.end), (0, 0));
+        assert!(valid_draft(&draft));
+    }
+
     #[test]
     fn independent_preferences_and_no_implicit_enrollment() {
         let dir = tempfile::tempdir().unwrap();
